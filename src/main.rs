@@ -6,9 +6,11 @@ mod auswertung;
 mod design;
 mod entwurf;
 mod fach;
+mod kosten_ui;
 mod kplan;
 mod plan;
 mod profil;
+mod transfer;
 
 use eframe::egui;
 use std::{path::PathBuf, sync::atomic::AtomicBool};
@@ -61,14 +63,14 @@ fn main() -> Result<(), String> {
         plan::Plan::beispiel()
     };
     if pruefen {
-        let d = fach::Fach::default();
-        if !d.gueltig() || !d.vorschlag().gueltig() {
+        let d = fach::Fach::neu(&quelle);
+        if d.validieren(&quelle).is_err() {
             return Err("Fachbeispiel ungültig.".into());
         }
         println!(
             "{}",
             serde_json::json!({"module":profil::ID,"plan":quelle.bezug,"levels":quelle.ebenen.len(),"objects":quelle.teile.len(),
-            "summary":(!quelle.bezug.beispiel).then(||serde_json::json!({"columns":auswertung::SPALTEN,"levels":auswertung::gruppieren(&quelle)})),"hint":fach::pruefe(&quelle),"preview":quelle.bezug.beispiel.then(||d.empfehlung())})
+            "summary":(!quelle.bezug.beispiel).then(||serde_json::json!({"columns":auswertung::SPALTEN,"levels":auswertung::gruppieren(&quelle)})),"hint":fach::pruefe(&quelle),"preview":quelle.bezug.beispiel.then(||d.empfehlung(2))})
         );
         return Ok(());
     }

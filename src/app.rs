@@ -41,6 +41,11 @@ enum Datei {
     Plan,
     Entwurf,
     Speichern,
+    Blatt,
+    Export,
+    Auftrag,
+    Austausch,
+    Revision,
 }
 #[derive(Clone)]
 enum Aktion {
@@ -50,6 +55,7 @@ enum Aktion {
     Schliessen,
 }
 struct Arbeit {
+    revision: bool,
     stop: Arc<AtomicBool>,
     result: Receiver<Result<Plan, String>>,
 }
@@ -74,6 +80,7 @@ pub struct App {
     seite: Seite,
     letzte: Seite,
     plan: Plan,
+    kosten: crate::kosten_ui::Ansicht,
     stand: Stand,
     gesichert: Stand,
     wahl: Option<String>,
@@ -124,6 +131,10 @@ impl App {
             Seite::Modell
         };
         let wahl = startziel(&p);
+        let stand = Stand {
+            fach: fach::Fach::neu(&p),
+            ..Default::default()
+        };
         Self {
             ui: Workspace::new(c),
             menu,
@@ -133,8 +144,9 @@ impl App {
             details: false,
             schmal: false,
             plan: p,
-            stand: Stand::default(),
-            gesichert: Stand::default(),
+            kosten: crate::kosten_ui::Ansicht::neu(&stand.fach),
+            stand: stand.clone(),
+            gesichert: stand,
             wahl,
             historie: Vec::new(),
             wieder: Vec::new(),
@@ -196,6 +208,7 @@ impl App {
                 ),
                 false,
             );
+            self.kosten.import = None;
             let neu = Schritt {
                 vorher,
                 titel: name,
@@ -208,8 +221,8 @@ impl App {
         }
     }
     fn empfehlung(&self) -> String {
-        if self.plan.bezug.beispiel {
-            self.stand.fach.empfehlung()
+        if self.seite == Seite::Arbeit {
+            self.stand.fach.empfehlung(self.kosten.index)
         } else {
             fach::pruefe(&self.plan)
         }
@@ -217,16 +230,30 @@ impl App {
     fn astra(&mut self) {
         let alt = self.stand.clone();
         let text = self.empfehlung();
-        if self.plan.bezug.beispiel {
-            self.stand.fach = alt.fach.vorschlag();
+        if self.seite == Seite::Arbeit {
+            if self.stand.fach.uebernommen {
+                return self.melden("C liegt bereits im Entwurf.", false);
+            }
+            if let Err(e) = self
+                .plan
+                .aktuell()
+                .and_then(|_| self.stand.fach.anwenden(&self.plan))
+            {
+                self.melden(e, true);
+                return;
+            }
+            self.stand.markierung = self
+                .stand
+                .fach
+                .positionen
+                .get(self.kosten.index)
+                .and_then(|z| z.waende.first().cloned());
+        } else {
+            self.stand.markierung = self.wahl.clone()
         }
         self.stand.vorschlag = Some(text);
-        self.stand.markierung = self.wahl.clone();
         self.merke(alt, "Astra · Prüfvorschlag");
-        self.melden(
-            "Lokaler Vorschlag im Entwurf. Keine Freigabe oder Übertragung.",
-            false,
-        );
+        self.melden("Lokaler Entwurf. Keine Freigabe oder Übertragung.", false);
     }
     fn neuer_stand(&mut self, p: Plan) {
         let seite = if p.bezug.beispiel {
@@ -236,7 +263,11 @@ impl App {
         };
         self.wahl = startziel(&p);
         self.plan = p;
-        self.stand = Stand::default();
+        self.stand = Stand {
+            fach: fach::Fach::neu(&self.plan),
+            ..Default::default()
+        };
+        self.kosten = crate::kosten_ui::Ansicht::neu(&self.stand.fach);
         self.gesichert = self.stand.clone();
         self.historie.clear();
         self.wieder.clear();
@@ -279,7 +310,15 @@ impl App {
                 {
                     let picker = rfd::FileDialog::new();
                     let pfad = match art {
-                        Datei::Plan => picker.add_filter("KIONOV.plan", &["kplan"]).pick_file(),
+                        Datei::Blatt => picker.add_filter("Kostenblatt", &["csv"]).pick_file(),
+                        Datei::Auftrag => picker.add_filter("PLAN-Auftrag", &["json"]).pick_file(),
+                        Datei::Export | Datei::Austausch => picker
+                            .add_filter("JSON", &["json"])
+                            .set_file_name("Kostenvergleich.json")
+                            .save_file(),
+                        Datei::Revision | Datei::Plan => {
+                            picker.add_filter("KIONOV.plan", &["kplan"]).pick_file()
+                        }
                         Datei::Entwurf => picker.add_filter("Fachentwurf", &["json"]).pick_file(),
                         Datei::Speichern => picker
                             .add_filter("Fachentwurf", &["json"])
@@ -308,6 +347,7 @@ impl App {
             },
             Datei::Entwurf => match entwurf::lesen(path, &self.plan) {
                 Ok(s) => {
+                    self.kosten = crate::kosten_ui::Ansicht::neu(&s.fach);
                     self.stand = s.clone();
                     self.gesichert = s;
                     self.historie.clear();
@@ -325,7 +365,59 @@ impl App {
                 }
                 Err(e) => self.melden(e, true),
             },
-            Datei::Plan => {
+            Datei::Blatt | Datei::Auftrag => {
+                let result = (|| -> Result<(), String> {
+                    if std::fs::metadata(path).map_err(|e| e.to_string())?.len() > 1024 * 1024 {
+                        return Err("Datei größer als 1 MiB.".into());
+                    }
+                    let t = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+                    if matches!(art, Datei::Blatt) {
+                        let name = path
+                            .file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .to_string();
+                        self.stand.fach.clone().import(&name, &t, &self.plan)?;
+                        self.kosten.import = Some((name, t));
+                    } else {
+                        let a = crate::transfer::Auftrag::lesen(&t, &self.plan)?;
+                        if self.stand.fach.auftrag.as_ref() != Some(&a) {
+                            if self.stand.fach.erledigt.contains_key(&a.operation_id) {
+                                return Err("Vorgangskennung bereits verwendet.".into());
+                            }
+                            let alt = self.stand.clone();
+                            self.stand.fach.auftrag = Some(a);
+                            self.stand.fach.uebernommen = false;
+                            self.stand.vorschlag = None;
+                            self.merke(alt, "PLAN-Auftrag");
+                        }
+                    }
+                    Ok(())
+                })();
+                match result {
+                    Ok(()) => self.melden("Quelle gelesen. Angaben prüfen.", false),
+                    Err(e) => self.melden(e, true),
+                }
+            }
+            Datei::Export | Datei::Austausch => {
+                match self
+                    .plan
+                    .aktuell()
+                    .and_then(|_| {
+                        self.stand
+                            .fach
+                            .export(&self.plan, matches!(art, Datei::Austausch))
+                    })
+                    .and_then(|v| crate::transfer::schreiben(path, &v))
+                {
+                    Ok(()) => self.melden(
+                        "Lokalen Export wieder eingelesen. Keine Übertragung.",
+                        false,
+                    ),
+                    Err(e) => self.melden(e, true),
+                }
+            }
+            Datei::Revision | Datei::Plan => {
                 let (tx, result) = mpsc::channel();
                 let stop = Arc::new(AtomicBool::new(false));
                 let flag = stop.clone();
@@ -335,13 +427,18 @@ impl App {
                     let _ = tx.send(Plan::oeffnen(&path, &flag));
                     ctx.request_repaint();
                 });
-                self.auftrag = Some(Arbeit { result, stop });
+                self.auftrag = Some(Arbeit {
+                    result,
+                    stop,
+                    revision: matches!(art, Datei::Revision),
+                });
                 self.hinweis = None;
             }
         }
     }
     fn import(&mut self) {
         if let Some(arbeit) = &self.auftrag {
+            let revision = arbeit.revision;
             let stop = arbeit.stop.load(Ordering::Relaxed);
             let r = match arbeit.result.try_recv() {
                 Ok(r) => r,
@@ -358,6 +455,22 @@ impl App {
             }
             match r {
                 Ok(p) => {
+                    if revision {
+                        if !self.plan.nachfolger(&p) {
+                            self.melden("Eine neuere Revision desselben Projekts wählen.", true);
+                            return;
+                        }
+                        let mut s = self.stand.clone();
+                        let n = s.fach.revision(&p);
+                        s.vorschlag = None;
+                        s.markierung = None;
+                        self.neuer_stand(p);
+                        self.stand = s;
+                        self.kosten = crate::kosten_ui::Ansicht::neu(&self.stand.fach);
+                        self.weg(Seite::Arbeit);
+                        self.melden(format!("{n} Aufmaße neu berechnet. Vorschau prüfen und als neuen Entwurf sichern."),false);
+                        return;
+                    }
                     self.neuer_stand(p);
                     self.melden("PLAN-Stand gelesen und Prüfsumme bestätigt.", false)
                 }
@@ -411,6 +524,17 @@ impl App {
         ] {
             if format!("{titel} {}", z.titel()).to_lowercase().contains(&q) {
                 v.push((titel.into(), z, None))
+            }
+        }
+        if !q.is_empty() {
+            for (i, z) in self.stand.fach.positionen.iter().enumerate() {
+                let name = format!("{} · {} · {}", z.code, z.gewerk, z.name);
+                if name.to_lowercase().contains(&q) {
+                    v.push((name, Seite::Arbeit, Some(i)));
+                    if v.len() >= 10 {
+                        return v;
+                    }
+                }
             }
         }
         for (i, e) in self.plan.teile.iter().enumerate() {
@@ -475,12 +599,16 @@ impl App {
                 });
             if let Some((z, index)) = action {
                 if let Some(i) = index {
-                    let e = &self.plan.teile[i];
-                    self.wahl = Some(e.token.clone());
-                    self.plan.aktiv = e.geschoss;
-                    self.ansicht.zoom = 1.;
-                    self.ansicht.verschiebung = Vec2::ZERO;
-                    self.ansicht.liste = false
+                    if z == Seite::Arbeit {
+                        self.kosten.index = i
+                    } else {
+                        let e = &self.plan.teile[i];
+                        self.wahl = Some(e.token.clone());
+                        self.plan.aktiv = e.geschoss;
+                        self.ansicht.zoom = 1.;
+                        self.ansicht.verschiebung = Vec2::ZERO;
+                        self.ansicht.liste = false
+                    }
                 }
                 self.weg(z);
                 self.suchende(c)
@@ -727,13 +855,17 @@ impl App {
     fn seitenleiste(&mut self, ui: &mut Ui) {
         ui.set_width(ui.available_width());
         ui.label(RichText::new("AUSWAHL").font(sem(11.5)).color(SUB));
-        let demo = self.plan.bezug.beispiel && self.seite == Seite::Arbeit;
-        if demo {
-            ui.label(title(OBJEKT, 19.));
-            ui.label(txt(QUELLE));
-            ui.add_space(6.);
-            for (name, value) in self.stand.fach.fakten() {
-                textzeile(ui, name, &value);
+        let kostenansicht = self.seite == Seite::Arbeit && !self.stand.fach.positionen.is_empty();
+        if kostenansicht {
+            let f = &self.stand.fach;
+            if let Some(z) = f.positionen.get(self.kosten.index) {
+                ui.label(title(&z.name, 19.));
+                ui.label(txt(format!("{} · {} · netto", z.code, z.gewerk)));
+                let w = z.werte(&f.stichtag);
+                textzeile(ui, "Mengenbeleg", &z.quelle());
+                textzeile(ui, "Preisbeleg", &z.c.beleg);
+                textzeile(ui, "B", &fach::euro(w.b));
+                textzeile(ui, "C", &fach::euro(w.c));
             }
         } else if let Some(v) = self.auswahl() {
             ui.label(title(&v.art, 20.));
@@ -791,7 +923,7 @@ impl App {
             ui.label(title("Astra", 19.));
             ui.label(txt("Lokale Vorschau"));
         });
-        let frage = if demo {
+        let frage = if kostenansicht {
             AUFTRAG
         } else {
             "Welche Daten aus PLAN kann ich hier verwenden?"
@@ -804,7 +936,7 @@ impl App {
                 ui.set_width(ui.available_width());
                 ui.label(bold(frage, 13.));
             });
-        let hint = if demo {
+        let hint = if kostenansicht {
             self.empfehlung()
         } else {
             fach::pruefe(&self.plan)
@@ -814,7 +946,7 @@ impl App {
         ui.add_space(4.);
         if primary(
             ui,
-            if demo {
+            if kostenansicht {
                 AKTION
             } else {
                 "Prüfhinweis vormerken"
@@ -822,7 +954,7 @@ impl App {
         )
         .clicked()
         {
-            if demo || !self.plan.bezug.beispiel {
+            if kostenansicht || self.seite != Seite::Arbeit {
                 self.astra()
             } else {
                 let alt = self.stand.clone();
@@ -846,6 +978,16 @@ impl App {
                 self.rueck(true)
             }
         });
+        if kostenansicht
+            && self.stand.fach.uebernommen
+            && ui.button("Übernahme zurücknehmen").clicked()
+        {
+            let alt = self.stand.clone();
+            self.stand.fach.uebernommen = false;
+            self.stand.vorschlag = None;
+            self.stand.markierung = None;
+            self.merke(alt, "Astra · Übernahme zurückgenommen");
+        }
         if let Some(t) = &self.stand.vorschlag {
             ui.label(RichText::new("Im Entwurf").font(sem(13.)).color(GUT));
             ui.label(txt(t));
@@ -892,6 +1034,73 @@ impl App {
             self.weg(Seite::Modell);
         }
     }
+    fn kostenbereich(&mut self, ui: &mut Ui, c: &Context) {
+        let mut cmd = None;
+        ui.horizontal_wrapped(|ui| {
+            for (label, art) in [
+                ("Kostenblatt …", Datei::Blatt),
+                ("Neue Revision …", Datei::Revision),
+                ("Export …", Datei::Export),
+                ("Auftrag …", Datei::Auftrag),
+                ("Rückgabe …", Datei::Austausch),
+            ] {
+                if matches!(art, Datei::Revision)
+                    && (self.plan.bezug.beispiel || self.stand.fach.positionen.is_empty())
+                {
+                    continue;
+                }
+                if matches!(art, Datei::Austausch) && self.stand.fach.auftrag.is_none() {
+                    continue;
+                }
+                if ui
+                    .add_enabled(self.auftrag.is_none(), Button::new(label))
+                    .clicked()
+                {
+                    cmd = Some(art)
+                }
+            }
+        });
+        if let Some(a) = cmd {
+            if matches!(a, Datei::Revision) && self.offen() {
+                self.melden(
+                    "Vor dem Revisionswechsel den bisherigen Entwurf mit Strg+S sichern.",
+                    true,
+                )
+            } else {
+                self.start(Aktion::Oeffnen(a), c)
+            }
+        }
+        let alt = self.stand.clone();
+        if let Err(e) = self.kosten.zeigen(ui, &mut self.stand.fach, &self.plan) {
+            self.kosten.import = None;
+            self.melden(e, true)
+        }
+        if self.stand != alt {
+            self.stand.vorschlag = None;
+            if alt
+                .fach
+                .auftrag
+                .as_ref()
+                .is_some_and(|a| alt.fach.erledigt.contains_key(&a.operation_id))
+            {
+                self.stand.fach.auftrag = None;
+                self.melden(
+                    "Lokale Korrektur. Für die PLAN-Rückgabe einen neuen Auftrag laden.",
+                    false,
+                )
+            }
+            self.stand.fach.uebernommen = false;
+            self.merke(alt, "Fachwerte");
+        }
+        if let Some(a) = &self.stand.fach.auftrag {
+            ui.label(txt(format!(
+                "{} · Fokus {}",
+                a.operation_id,
+                a.focus.join(", ")
+            )));
+        }
+        ui.label(txt(GRENZE));
+    }
     fn inhalt(&mut self, ui: &mut Ui, c: &Context) {
         let seite = self.seite;
         ui.label(txt(format!(
@@ -913,28 +1122,10 @@ impl App {
         card().show(ui,|ui|{
             ui.set_width(ui.available_width());
             match seite{
-                Seite::Arbeit if self.plan.bezug.beispiel=>{
-                    let alt=self.stand.clone();
-                    self.stand.fach.zeigen(ui,&self.plan);
-                    if self.stand!=alt{
-                        self.stand.vorschlag=None;
-                        if !(ui.input(|i|i.pointer.any_down())&&self.historie.last().is_some_and(|s|s.titel=="Fachwerte")&&self.gesichert!=alt){
-                           self.merke(alt,"Fachwerte")
-                        }else{self.wieder.clear()}
-                    }
-                    ui.add_space(6.);ui.label(txt(GRENZE));
-                }
                 Seite::Arbeit=>{
-                    band(ui,"Daten aus dem geöffneten PLAN-Modell");
-                    werte(ui,&[("Geschosse",self.plan.ebenen.len().to_string()),("Zeichenobjekte",self.plan.teile.len().to_string()),("Wände",self.plan.anzahl("Wand").to_string()),("Fenster",self.plan.anzahl("Fenster").to_string())]);
-                    self.auswertung(ui);
-                    ui.label(fach::pruefe(&self.plan));ui.label(txt(GRENZE));ui.add_space(8.);
-                    ui.label(txt("Die Beispielrechnung bleibt getrennt. Die Planansicht zeigt die tatsächlich gelesenen Zeichenobjekte."));
-                    if ui.button("Im Modell nachsehen").clicked(){self.weg(Seite::Modell)}
-                    if let Some(s)=&self.stand.vorschlag{band(ui,"Arbeitsauftrag");ui.label(s);}
-                    if !self.stand.notiz.is_empty(){band(ui,"Eigene Notiz");ui.label(&self.stand.notiz);}
-                }
-                Seite::Modell=>self.ansicht.zeichnen(ui,&mut self.plan,&mut self.wahl),
+self.kostenbereich(ui,c);
+ }
+ Seite::Modell=>self.ansicht.zeichnen(ui,&mut self.plan,&mut self.wahl),
                 Seite::Projekt=>{
                     ui.label(title(&self.plan.name,21.));
                     let p=&self.plan;
@@ -1100,7 +1291,10 @@ impl App {
             let response = Modal::new(Id::new("pfad")).show(c, |ui| {
                 ui.set_width(460.);
                 ui.label(match art {
-                    Datei::Plan => "Pfad zur .kplan-Datei",
+                    Datei::Blatt => "Kostenblatt (.csv)",
+                    Datei::Auftrag => "PLAN-Auftrag (.json)",
+                    Datei::Export | Datei::Austausch => "Neue JSON-Datei",
+                    Datei::Revision | Datei::Plan => "Pfad zur .kplan-Datei",
                     Datei::Entwurf => "Pfad zur Entwurfsdatei",
                     Datei::Speichern => "Neuer Dateiname (.json)",
                 });

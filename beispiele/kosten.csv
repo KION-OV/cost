@@ -1,0 +1,8 @@
+Code;Gewerk;Position;Budget;MengeB;PreisB;Einheit;Preiseinheit;Waehrung;Preisstand;GueltigBis;Beleg
+01.01;Erdarbeiten;Aushub;62000;1;61600;psch;psch;EUR;2026-01-01;2026-12-31;Beispiel 01
+02.01;Rohbau;Rohbau;268000;1;272800;psch;psch;EUR;2026-01-01;2026-12-31;Beispiel 02
+03.02;Holzfassade;Holzfassade;72000;400;180;m²;m²;EUR;2026-01-01;2026-12-31;Beispiel 03
+04.01;Fenster;Fenster;96000;1;94900;psch;psch;EUR;2026-01-01;2026-12-31;Beispiel 04
+05.01;Dach;Dach;116000;1;118200;psch;psch;EUR;2026-01-01;2026-12-31;Beispiel 05
+06.01;Gebäudetechnik;Technik;151000;1;155000;psch;psch;EUR;2026-01-01;2026-12-31;Beispiel 06
+07.01;Ausbau;Ausbau;75000;1;72500;psch;psch;EUR;2026-01-01;2026-12-31;Beispiel 07

@@ -8,7 +8,11 @@ Je Ebene zeigt die Fachansicht „Mengengerüst je Geschoss“. Grundlage sind d
 
 Der Arbeitsentwurf im Format `kionov.fach/1` enthält Modul, Projekt, Revision, Prüfwert und Bearbeitungszustand. Ein anderer Quellstand wird beim Laden abgewiesen. Speichern verwendet einen neuen Namen und prüft das Ergebnis durch Wiederlesen. Die Quelle bleibt unverändert. Zwischenstände sind lokal. Eine Serververbindung ist nicht erforderlich.
 
-## Vorgeschlagene Übergabe
+Die Kostenprognose verwendet eine eigene Nettoflächenregel für ausgewählte Wände. Im synthetischen P27 liefert HF-03 die Menge direkt. F-21 hat dort keine bestätigte Zuordnung zu HF-03. Ein zusätzlicher Abzug wäre unbelegt.
+
+## Lokale Übergabe
+
+Der [gemeinsame Vertrag](Koordination.md) gilt für Auftrag und Ergebnis. Die Beispielhülle oder ein passender Einzelauftrag kann geladen werden. Die Rückgabe enthält request und result mit dem Kostenvergleich unter result.payload. Der interne Revisionsprüfwert einer .kplan ist kein bestätigter Snapshot. Ohne produktive Identitäts- und Rechteauflösung bleibt die gekoppelte Aktion für reale Projekte gesperrt. Der lokale Export enthält den Fachinhalt separat.
 
 Die beiden eingecheckten JSON-Dateien enthalten ein synthetisches Modell und die erwartete Übergabe für dieses Modul. Sie sind Entwicklungsbeispiele und keine direkt in PLAN zu öffnenden Projektdateien.
 

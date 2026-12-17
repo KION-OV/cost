@@ -14,7 +14,9 @@ Aus [KIONOV.plan, Stand bf3fb6e](https://github.com/KION-OV/plan/tree/bf3fb6e9d3
 | [app.rs](../src/app.rs) | Arbeitsbereich, Suche, Astra, Tastatur, Verlauf und Wechsel des Modells |
 | [design.rs](../src/design.rs) und [anzeige.rs](../src/anzeige.rs) | Schriften, Menü, Symbole, Farben, Kennzahlen und Zeichenflächen |
 | [profil.rs](../src/profil.rs) | Identität und Einstiegstexte von KIONOV.cost |
-| [fach.rs](../src/fach.rs) | Fachzustand, Eingabeprüfung, lokaler Vorschlag und Arbeitsfläche |
+| [fach.rs](../src/fach.rs) | Positionsbaum, Mengenregel und Centrechnung |
+| [kosten_ui.rs](../src/kosten_ui.rs) | Auswahl, Preisbeleg, Vorschau und Vergleich |
+| [transfer.rs](../src/transfer.rs) | Auftrag, Vorgangsprüfung und Export |
 | [auswertung.rs](../src/auswertung.rs) | Mengengerüst je Geschoss |
 | [kplan.rs](../src/kplan.rs) und [plan.rs](../src/plan.rs) | SQLite-Leser, Inhaltsprüfung, Typzuordnung und Ebenen |
 | [ansicht.rs](../src/ansicht.rs) | Grundriss, Objektliste, Filter, Zoom und Auswahl |
@@ -36,6 +38,6 @@ Die Sichtprobe in diesem Repository stammt aus der nativen Windows-Anwendung. Di
 
 ## Grenzen des aktuellen Stands
 
-Die Beträge sind fiktive Nettowerte für eine Beispielposition. Es gibt noch keine angebundene Preisdatenbank, Vertragsfortschreibung oder Abrechnung.
+Das Startprojekt hat sieben fiktive Nettopositionen. Die Positionsrechnung unterstützt maximal 10 Millionen Mengeneinheiten, 100 Millionen EUR je Preis oder Budgetzeile und 10 Milliarden EUR je errechnetem Positionsbetrag. Es gibt noch keine angebundene Preisdatenbank, Vertragsfortschreibung oder Abrechnung.
 
 Das Programm verwendet keine Telemetrie und benötigt für die lokalen Beispiele keinen Netzzugriff. Aus Quellstand und Nutzertexten können vertrauliche Daten in einem selbst gespeicherten Entwurf entstehen. Nur synthetische Testfälle in dieses Repository aufnehmen. Das betrifft auch Bildschirmfotos und Ausgaben der Kommandozeile.

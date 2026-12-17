@@ -38,6 +38,8 @@ impl Bauteil {
     }
 }
 pub struct Plan {
+    pfad: Option<std::path::PathBuf>,
+    nummer: u64,
     pub name: String,
     pub bezug: Bezug,
     pub teile: Vec<Bauteil>,
@@ -148,6 +150,8 @@ impl Plan {
             }
         }
         Self {
+            pfad: None,
+            nummer: 0,
             name: "Campus Lindenhof".into(),
             bezug: Bezug {
                 projekt_id: d["base"]["projectId"].as_str().unwrap().into(),
@@ -244,6 +248,8 @@ impl Plan {
         }
         let meta = h.book.meta;
         Ok(Self {
+            pfad: Some(path.into()),
+            nummer: rev.number,
             name: meta.project,
             bezug: Bezug {
                 projekt_id: meta.uid,
@@ -255,6 +261,21 @@ impl Plan {
             aktiv,
             teile,
         })
+    }
+    pub fn aktuell(&self) -> Result<(), String> {
+        if let Some(path) = &self.pfad {
+            let (_, rev) = kplan::load(path, &AtomicBool::new(false))?;
+            if rev.digest != self.bezug.digest {
+                return Err("PLAN hat sich geändert. Neue Revision prüfen.".into());
+            }
+        }
+        Ok(())
+    }
+    pub fn nachfolger(&self, p: &Self) -> bool {
+        !self.bezug.beispiel
+            && !p.bezug.beispiel
+            && self.bezug.projekt_id == p.bezug.projekt_id
+            && p.nummer > self.nummer
     }
     pub fn anzahl(&self, typ: &str) -> usize {
         self.teile.iter().filter(|v| v.art == typ).count()

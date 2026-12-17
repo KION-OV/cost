@@ -10,7 +10,7 @@ use std::{
     io::{Read, Write},
     path::Path,
 };
-const LIMIT: u64 = 512 * 1024;
+const LIMIT: u64 = 8 * 1024 * 1024;
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)]
 #[serde(deny_unknown_fields)]
 pub struct Stand {
@@ -34,9 +34,7 @@ fn pruefen(p: &Plan, s: &Stand) -> Result<(), String> {
     if s.markierung.as_ref().is_some_and(|k| p.index(k).is_none()) {
         return Err("Die Objektkennung fehlt im geladenen Modell.".into());
     }
-    if !s.fach.gueltig() {
-        return Err("Fachwerte liegen außerhalb des unterstützten Bereichs.".into());
-    }
+    s.fach.validieren(p)?;
     Ok(())
 }
 pub fn lesen(path: &Path, p: &Plan) -> Result<Stand, String> {
@@ -49,7 +47,7 @@ pub fn lesen(path: &Path, p: &Plan) -> Result<Stand, String> {
         .read_to_end(&mut b)
         .map_err(|e| e.to_string())?;
     if b.len() as u64 > LIMIT {
-        return Err("Der Fachentwurf ist größer als 512 KiB.".into());
+        return Err("Der Fachentwurf ist größer als 8 MiB.".into());
     }
     let data: Datei = serde_json::from_slice(&b)
         .map_err(|_| format!("Kein gültiger {}-Entwurf.", profil::NAME))?;
@@ -114,7 +112,8 @@ mod tests {
             markierung: Some("UZ-04".into()),
             ..Default::default()
         };
-        s.fach = s.fach.vorschlag();
+        s.fach = Fach::neu(&p);
+        s.fach.anwenden(&p).unwrap();
         speichern(&file, &p, &s).unwrap();
         assert_eq!(lesen(&file, &p).unwrap(), s);
         assert!(speichern(&file, &p, &Stand::default()).is_err());

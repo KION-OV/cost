@@ -4,12 +4,10 @@ pub const BEREICH: &str = "Kostenprognose";
 pub const FOKUS: &str = "";
 pub const SYMBOL: usize = 22;
 pub const TITEL: &str = "Kostenprognose";
-pub const OBJEKT: &str = "Holzfassade";
-pub const QUELLE: &str = "Position 03.02 · netto";
-pub const AUFTRAG: &str = "Was ändert die neue Fläche an den Kosten?";
-pub const AKTION: &str = "Neue Menge einsetzen";
+pub const AUFTRAG: &str = "Wie verändert diese Position die Prognose?";
+pub const AKTION: &str = "Prognose C übernehmen";
 pub const GRENZE: &str =
-    "Die Prognose verändert weder Vertragswerte noch das Budget. Beträge sind fiktive Nettowerte.";
+    "Nettowerte in EUR · Budget und B bleiben unverändert. Keine Vertragsfortschreibung oder Abrechnung.";
 pub const ID: &str = "cost";
 pub const NAME: &str = "KIONOV.cost";
 pub const ZUSATZ: &str = ".cost";
