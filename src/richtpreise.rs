@@ -124,22 +124,33 @@ impl Eintrag {
         }
     }
     fn ansatz(&self, menge: String) -> Ansatz {
-        if self.preis.is_empty() || self.einheit == "%" {
+        if self.preis.is_empty() || self.einheit.is_empty() || self.einheit == "%" {
             return Ansatz {
                 menge,
                 ..Default::default()
             };
         }
-        Ansatz {
-            menge,
+        crate::kalkulation::Tarif {
+            region: "Südtirol".into(),
+            code: self.code.clone(),
+            gewerk: self.kapitel.clone(),
+            name: format!(
+                "{} · {}",
+                self.code,
+                self.titel.chars().take(180).collect::<String>()
+            ),
+            einheit: self.einheit.clone(),
             preis: self.preis.clone(),
             stand: STAND.into(),
             bis: BIS.into(),
             beleg: format!(
-                "Autonome Provinz Bozen · RPV 2026 · {} · Zeile {} · SHA256 {HASH}",
-                self.code, self.zeile
+                "Autonome Provinz Bozen · RPV 2026 · Zeile {} · SHA256 {HASH}",
+                self.zeile
             ),
+            herkunft: DATEI.into(),
+            ..Default::default()
         }
+        .ansatz(menge)
     }
     fn passt(&self, z: &Position) -> bool {
         !z.preisfix
@@ -152,6 +163,11 @@ impl Eintrag {
     fn anwenden(&self, f: &mut Fach, p: &Plan, i: &mut usize, neu: bool) -> Ergebnis<()> {
         if self.einheit == "%" {
             return Err("Prozentansätze erfordern eine gesonderte Bezugsgröße.".into());
+        }
+        if !f.region.is_empty() && f.region != "Südtirol" {
+            return Err(
+                "Südtiroler Preise nur für die entsprechende Projektregion übernehmen.".into(),
+            );
         }
         if neu {
             if f.buch.fixiert() || f.positionen.len() >= 1000 {
@@ -194,6 +210,7 @@ impl Eintrag {
             }
             z.c = self.ansatz(z.c.menge.clone());
         }
+        f.region = "Südtirol".into();
         f.buch.protokoll.push(format!(
             "RPV Südtirol · {} → {} · {}",
             self.code,

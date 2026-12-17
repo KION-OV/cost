@@ -15,6 +15,9 @@ Aus [KIONOV.plan, Stand bf3fb6e](https://github.com/KION-OV/plan/tree/bf3fb6e9d3
 | [design.rs](../src/design.rs) und [anzeige.rs](../src/anzeige.rs) | Schriften, Menü, Symbole, Farben, Kennzahlen und Zeichenflächen |
 | [profil.rs](../src/profil.rs) | Identität und Einstiegstexte von KIONOV.cost |
 | [fach.rs](../src/fach.rs) | Positionsbaum, Mengenregel und Centrechnung |
+| [kalkulation.rs](../src/kalkulation.rs) | Preisbelege, Angebotsbezug und Mengenrevisionen |
+| [preise.rs](../src/preise.rs) | Preisversionen, Archiv, Fortschreibung und Preisspiegel |
+| [austausch.rs](../src/austausch.rs) | Preislisten, Angebotsblätter und lokaler HTML-Bericht |
 | [kosten_ui.rs](../src/kosten_ui.rs) | Auswahl, Preisbeleg, Vorschau und Vergleich |
 | [transfer.rs](../src/transfer.rs) | Auftrag, Vorgangsprüfung und Export |
 | [projekt.rs](../src/projekt.rs) | Budgetbeschlüsse, Prognosestände, Aufträge und Ist-Kosten |
@@ -42,7 +45,7 @@ Die Sichtprobe in diesem Repository stammt aus der nativen Windows-Anwendung. Di
 
 ## Grenzen des aktuellen Stands
 
-Die sieben fiktiven Nettopositionen sind reine Testdaten. Die Positionsrechnung unterstützt maximal 10 Millionen Mengeneinheiten, 100 Millionen EUR je Preis oder Budgetzeile und 10 Milliarden EUR je errechnetem Positionsbetrag. Es gibt noch keine angebundene Preisdatenbank, Vertragsfortschreibung oder Abrechnung.
+Die sieben fiktiven Nettopositionen sind reine Testdaten. Die Positionsrechnung unterstützt maximal 10 Millionen Mengeneinheiten, 100 Millionen EUR je Preis oder Budgetzeile und 10 Milliarden EUR je errechnetem Positionsbetrag. Die persönliche Preisbibliothek speichert versionierte Nettopreise in SQLite. Auftrag, Nachtrag und Rechnung dienen der Prognose und Kostenkontrolle. Zahlungsverkehr und Finanzbuchhaltung bleiben außerhalb von COST.
 
 Das Programm verwendet keine Telemetrie und benötigt für die lokalen Beispiele keinen Netzzugriff. Aus Quellstand und Nutzertexten können vertrauliche Daten in einem selbst gespeicherten Entwurf entstehen. Nur synthetische Testfälle in dieses Repository aufnehmen. Das betrifft auch Bildschirmfotos und Ausgaben der Kommandozeile.
 

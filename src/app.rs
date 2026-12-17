@@ -38,6 +38,12 @@ impl Seite {
 }
 #[derive(Clone, Copy)]
 enum Datei {
+    Preisliste,
+    PreiseCsv,
+    PreiseJson,
+    Anfrage,
+    Angebote,
+    Bericht,
     Plan,
     Entwurf,
     Speichern,
@@ -84,6 +90,7 @@ pub struct App {
     plan: Plan,
     ki: crate::astra::Astra,
     katalog: crate::richtpreise::Katalog,
+    preise: crate::preise::Bibliothek,
     projektname: String,
     kosten: crate::kosten_ui::Ansicht,
     stand: Stand,
@@ -149,6 +156,7 @@ impl App {
             plan: p,
             ki: Default::default(),
             katalog: Default::default(),
+            preise: Default::default(),
             projektname: String::new(),
             kosten: crate::kosten_ui::Ansicht::neu(&stand.fach),
             stand: stand.clone(),
@@ -280,6 +288,7 @@ impl App {
         };
         self.ki = Default::default();
         self.projektname.clear();
+        self.preise = Default::default();
         self.wahl = startziel(&p);
         self.plan = p;
         self.stand = Stand {
@@ -329,6 +338,28 @@ impl App {
                 {
                     let picker = rfd::FileDialog::new();
                     let pfad = match art {
+                        Datei::Preisliste => picker
+                            .add_filter("Eigene Preise", &["csv", "tsv", "json"])
+                            .pick_file(),
+                        Datei::PreiseCsv => picker
+                            .add_filter("Preise", &["csv"])
+                            .set_file_name("Preise.csv")
+                            .save_file(),
+                        Datei::PreiseJson => picker
+                            .add_filter("Preise", &["json"])
+                            .set_file_name("Preise.json")
+                            .save_file(),
+                        Datei::Anfrage => picker
+                            .add_filter("Angebotsblatt", &["csv"])
+                            .set_file_name("Anfrage.csv")
+                            .save_file(),
+                        Datei::Angebote => {
+                            picker.add_filter("Angebote", &["csv", "tsv"]).pick_file()
+                        }
+                        Datei::Bericht => picker
+                            .add_filter("Kostenbericht", &["html"])
+                            .set_file_name("Kostenbericht.html")
+                            .save_file(),
                         Datei::Csv => picker
                             .add_filter("LV", &["csv"])
                             .set_file_name("Kosten-LV.csv")
@@ -365,6 +396,57 @@ impl App {
     }
     fn datei(&mut self, art: Datei, path: &Path, c: &Context) {
         match art {
+            Datei::Preisliste
+            | Datei::PreiseCsv
+            | Datei::PreiseJson
+            | Datei::Anfrage
+            | Datei::Angebote
+            | Datei::Bericht => {
+                let result = (|| -> Result<&str, String> {
+                    use crate::austausch as x;
+                    match art {
+                        Datei::Preisliste => {
+                            self.preise.importieren(x::preise_lesen(path)?)?;
+                            Ok("Preisimport prüfen und bestätigen.")
+                        }
+                        Datei::PreiseCsv | Datei::PreiseJson => {
+                            self.preise.laden()?;
+                            x::preise(
+                                path,
+                                self.preise
+                                    .daten
+                                    .as_ref()
+                                    .unwrap()
+                                    .aktiv
+                                    .values()
+                                    .cloned()
+                                    .collect(),
+                            )?;
+                            Ok("Aktive Preise exportiert und wieder eingelesen.")
+                        }
+                        Datei::Anfrage => {
+                            self.plan.aktuell()?;
+                            x::schreiben(path, &x::anfrage(&self.stand.fach, &self.plan)?, "csv")?;
+                            Ok("Leeres Angebotsblatt gespeichert. Kein Versand.")
+                        }
+                        Datei::Angebote => {
+                            self.plan.aktuell()?;
+                            self.kosten.eingang = Some(x::Eingang::laden(path)?);
+                            Ok("Angebote mit aktuellem LV vergleichen.")
+                        }
+                        Datei::Bericht => {
+                            self.plan.aktuell()?;
+                            x::schreiben(path, &x::bericht(&self.plan, &self.stand.fach)?, "html")?;
+                            Ok("Interner Kostenbericht gespeichert und geprüft.")
+                        }
+                        _ => unreachable!(),
+                    }
+                })();
+                match result {
+                    Ok(m) => self.melden(m, false),
+                    Err(e) => self.melden(e, true),
+                }
+            }
             Datei::Speichern => match entwurf::speichern(path, &self.plan, &self.stand) {
                 Ok(_) => {
                     self.gesichert = self.stand.clone();
@@ -379,6 +461,7 @@ impl App {
                             self.neuer_stand(p)
                         }
                         self.ki = Default::default();
+                        self.preise = Default::default();
                         self.kosten = crate::kosten_ui::Ansicht::neu(&s.fach);
                         self.stand = s.clone();
                         self.gesichert = if matches!(art, Datei::Fortschreiben) {
@@ -911,7 +994,7 @@ impl App {
             if let Some(z) = f.positionen.get(self.kosten.index) {
                 ui.label(title(&z.name, 19.));
                 ui.label(txt(format!("{} · {} · netto", z.code, z.gewerk)));
-                let w = z.werte(&f.stichtag);
+                let w = z.projektwerte(&f.stichtag, &f.region);
                 textzeile(ui, "Mengenbeleg", &z.quelle());
                 textzeile(ui, "Preisbeleg", &z.c.beleg);
                 textzeile(ui, "B", &fach::euro(w.b));
@@ -1057,6 +1140,7 @@ impl App {
             {
                 let alt = self.stand.clone();
                 self.stand.fach = neu;
+                self.stand.fach.abgleich();
                 self.korrektur(&alt);
                 self.stand
                     .fach
@@ -1145,7 +1229,8 @@ impl App {
             .as_ref()
             .is_some_and(|a| alt.fach.erledigt.contains_key(&a.operation_id))
             && (self.stand.fach.positionen != alt.fach.positionen
-                || alt.fach.stichtag != self.stand.fach.stichtag)
+                || alt.fach.stichtag != self.stand.fach.stichtag
+                || self.stand.fach.region != alt.fach.region)
         {
             self.stand.fach.auftrag = None;
             self.melden(
@@ -1212,7 +1297,8 @@ impl App {
                     Datei::Revision,
                 ),
                 ("LV als CSV …", Datei::Csv),
-                ("Export …", Datei::Export),
+                ("JSON …", Datei::Export),
+                ("Bericht …", Datei::Bericht),
                 ("Auftragsdatei …", Datei::Auftrag),
                 ("Rückgabe …", Datei::Austausch),
             ] {
@@ -1233,6 +1319,26 @@ impl App {
                 {
                     cmd = Some(art)
                 }
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.menu_button("Eigene Preisdateien", |ui| {
+                for (titel, art) in [
+                    ("Preisliste einlesen …", Datei::Preisliste),
+                    ("Aktive Preise als CSV …", Datei::PreiseCsv),
+                    ("Aktive Preise als JSON …", Datei::PreiseJson),
+                ] {
+                    if ui.button(titel).clicked() {
+                        cmd = Some(art);
+                        ui.close_menu()
+                    }
+                }
+            });
+            if ui.button("Angebotsblatt erstellen …").clicked() {
+                cmd = Some(Datei::Anfrage)
+            }
+            if ui.button("Angebote einlesen …").clicked() {
+                cmd = Some(Datei::Angebote)
             }
         });
         if !self.plan.eigen() && !self.plan.bezug.beispiel {
@@ -1266,7 +1372,31 @@ impl App {
             }
         }
         let alt = self.stand.clone();
-        if self.kosten.import.is_none() {
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Projektregion");
+            ui.add(
+                TextEdit::singleline(&mut self.stand.fach.region)
+                    .desired_width(150.)
+                    .hint_text("Region eingeben")
+                    .char_limit(90),
+            );
+            ComboBox::from_id_salt("region")
+                .selected_text("Auswählen")
+                .show_ui(ui, |ui| {
+                    for region in ["Südtirol", "Österreich", "Deutschland"] {
+                        ui.selectable_value(&mut self.stand.fach.region, region.into(), region);
+                    }
+                });
+            ui.label("Stichtag");
+            ui.add(
+                TextEdit::singleline(&mut self.stand.fach.stichtag)
+                    .hint_text("JJJJ-MM-TT")
+                    .desired_width(108.),
+            );
+        });
+        if self.kosten.import.is_none() && self.kosten.eingang.is_none() {
+            self.preise
+                .zeigen(ui, &mut self.stand.fach, &self.plan, &mut self.kosten.index);
             self.katalog
                 .zeigen(ui, &mut self.stand.fach, &self.plan, &mut self.kosten.index);
         }
@@ -1275,7 +1405,9 @@ impl App {
             self.melden(e, true)
         }
         if self.stand != alt {
-            if self.stand.fach.positionen != alt.fach.positionen
+            self.stand.fach.abgleich();
+            if self.stand.fach.region != alt.fach.region
+                || self.stand.fach.positionen != alt.fach.positionen
                 || self.stand.fach.stichtag != alt.fach.stichtag
                 || self.stand.fach.buch.fix != alt.fach.buch.fix
             {
@@ -1516,6 +1648,12 @@ self.kostenbereich(ui,c);
             let response = Modal::new(Id::new("pfad")).show(c, |ui| {
                 ui.set_width(460.);
                 ui.label(match art {
+                    Datei::Preisliste => "Preisliste (.csv, .tsv, .json)",
+                    Datei::PreiseCsv => "Neue Preisliste (.csv)",
+                    Datei::PreiseJson => "Neue Preisliste (.json)",
+                    Datei::Anfrage => "Neues Angebotsblatt (.csv)",
+                    Datei::Angebote => "Ausgefülltes Angebotsblatt (.csv oder .tsv)",
+                    Datei::Bericht => "Neuer Kostenbericht (.html)",
                     Datei::Csv => "Neue LV-Datei (.csv)",
                     Datei::Blatt => "Kostenblatt (.csv)",
                     Datei::Auftrag => "PLAN-Auftrag (.json)",

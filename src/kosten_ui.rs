@@ -4,6 +4,8 @@ use std::collections::BTreeMap;
 
 #[derive(Default)]
 pub struct Ansicht {
+    pub eingang: Option<crate::austausch::Eingang>,
+    pub vergleich: crate::preise::Vergleich,
     pub index: usize,
     pub verlauf: bool,
     pub import: Option<crate::lv::Blatt>,
@@ -31,11 +33,42 @@ impl Ansicht {
         }
     }
     pub fn zeigen(&mut self, ui: &mut Ui, f: &mut Fach, p: &Plan) -> Ergebnis<()> {
+        if let Some(e) = &self.eingang {
+            if e.zeigen(ui, f, p) {
+                self.eingang = None
+            }
+            return Ok(());
+        }
         if let Some(blatt) = &mut self.import {
             if blatt.zeigen(ui, f, p) {
                 self.import = None
             }
             return Ok(());
+        }
+        if !f.wechsel.is_empty() {
+            ui.collapsing(
+                format!("PLAN · {} Mengenänderungen", f.wechsel.len()),
+                |ui| {
+                    for w in f.wechsel.iter().rev() {
+                        ui.label(format!(
+                            "{} · {} → {} · {} → {} {} · bisher im LV {} · {}",
+                            w.code,
+                            w.alt.revision,
+                            w.neu.revision,
+                            w.vorher.as_deref().unwrap_or("offen"),
+                            w.nachher.as_deref().unwrap_or("offen"),
+                            w.einheit,
+                            w.eingabe,
+                            w.entscheidung
+                        ));
+                        if let Some(i) = f.positionen.iter().position(|z| z.code == w.code) {
+                            if ui.small_button(format!("{} prüfen", w.code)).clicked() {
+                                self.index = i
+                            }
+                        }
+                    }
+                },
+            );
         }
         self.editor.kopf(ui, f, p, &mut self.index);
         if f.positionen.is_empty() {
@@ -48,13 +81,6 @@ impl Ansicht {
         ui.horizontal_wrapped(|ui| {
             ui.selectable_value(&mut self.verlauf, false, "Gewerke");
             ui.selectable_value(&mut self.verlauf, true, "Abweichungen");
-            ui.separator();
-            ui.label("Stichtag");
-            ui.add(
-                TextEdit::singleline(&mut f.stichtag)
-                    .hint_text("JJJJ-MM-TT")
-                    .desired_width(105.),
-            );
             ui.label(txt(if f.uebernommen {
                 "C im Entwurf"
             } else {
@@ -95,6 +121,7 @@ impl Ansicht {
                     ("Prognose B", s.b),
                     ("Mengenänderung", s.menge),
                     ("Preisänderung", s.preis),
+                    ("Aufträge und Restkosten", s.auftragseffekt),
                     ("Prognose C", s.c),
                 ] {
                     textzeile(ui, label, &euro(n))
@@ -124,10 +151,18 @@ impl Ansicht {
                                 "B zum Budget",
                                 "Menge",
                                 "Preis",
+                                "Auftragseffekt",
                                 "C zu B",
                             ]
                         } else {
-                            ["Gewerk / Position", "Budget", "B", "C", "C zum Budget"]
+                            [
+                                "Gewerk / Position",
+                                "Budget",
+                                "B",
+                                "Kalkuliert",
+                                "C",
+                                "C zum Budget",
+                            ]
                         };
                         for label in labels {
                             ui.label(bold(label, 13.));
@@ -151,7 +186,7 @@ impl Ansicht {
                             }
                             for i in ids {
                                 let z = &f.positionen[i];
-                                let w = z.werte(&f.stichtag);
+                                let w = z.projektwerte(&f.stichtag, &f.region);
                                 let active = self.index == i;
                                 let label = format!(
                                     "{}  {}{}",
@@ -167,9 +202,15 @@ impl Ansicht {
                                     self.index = i
                                 }
                                 let cols = if self.verlauf {
-                                    [delta(w.b, w.budget), w.menge, w.preis, delta(w.c, w.b)]
+                                    [
+                                        delta(w.b, w.budget),
+                                        w.menge,
+                                        w.preis,
+                                        w.auftragseffekt,
+                                        delta(w.c, w.b),
+                                    ]
                                 } else {
-                                    [w.budget, w.b, w.c, delta(w.c, w.budget)]
+                                    [w.budget, w.b, w.kalkuliert, w.c, delta(w.c, w.budget)]
                                 };
                                 for n in cols {
                                     ui.colored_label(if active { TEAL } else { INK }, euro(n));
@@ -184,6 +225,7 @@ impl Ansicht {
             self.index = i.saturating_sub(1);
             return Ok(());
         }
+        self.vergleich.zeigen(ui, f, i);
         let belegt: std::collections::BTreeSet<_> = f
             .positionen
             .iter()
@@ -199,7 +241,7 @@ impl Ansicht {
             .filter_map(|(_, z)| z.objekt.clone())
             .collect();
         let z = &mut f.positionen[i];
-        let w = z.werte(&f.stichtag);
+        let w = z.projektwerte(&f.stichtag, &f.region);
         ui.separator();
         band(
             ui,
@@ -219,6 +261,27 @@ impl Ansicht {
             euro(w.menge),
             euro(w.preis)
         ));
+        if !z.posten.is_empty() || !z.restkosten.is_empty() {
+            if let Ok(b) = z.bindung() {
+                ui.label(format!(
+                    "Kalkuliert {} · Ist {} · Restbindung {} · Auftragseffekt {}",
+                    euro(w.kalkuliert),
+                    euro(Some(b.ist)),
+                    euro(Some(b.rest)),
+                    euro(w.auftragseffekt)
+                ));
+            }
+            ui.label("Leer bedeutet mindestens Ist plus Restbindung. Bei vollständiger Vergabe 0 eingeben, sonst den noch nicht beauftragten Nettobetrag.");
+            Grid::new(("rest", i)).show(ui, |ui| {
+                feld(ui, "Noch zu vergeben (€)", &mut z.restkosten);
+            });
+        }
+        if let Some(t) = &z.c.quelle {
+            ui.label(format!(
+                "{} · {} · {} · {}",
+                t.region, t.beleg, t.herkunft, t.rechnung
+            ));
+        }
         for msg in w.offen {
             ui.colored_label(WARNUNG, msg);
         }

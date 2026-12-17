@@ -83,3 +83,26 @@ Alte Einpositionsentwürfe sind mit dem neuen Fachinhalt nicht kompatibel. Die b
 Die [Entwicklungsanleitung](docs/Entwicklung.md) beschreibt die Codebereiche, den optionalen Windows-Build und die Testdaten. [Design.html](docs/Design.html) nach dem Klonen direkt im Browser öffnen. Die Galerie enthält den laufenden Arbeitsplatz und 2 Entwurfsansichten. Die Anzeige auf GitHub funktioniert über [Design.md](docs/Design.md).
 
 Internes KIONOV-Projekt. Die mitgelieferten Schriften und Symbole behalten ihre jeweiligen [Lizenzhinweise](assets/).
+
+## Eigene Preisbibliothek
+
+Wähle die Projektregion oder gib ein eigenes Preisgebiet ein. Verwende dieselbe Schreibweise für die Preise. **Eigene Preisbibliothek** speichert Nettopreise in EUR projektübergreifend im persönlichen COST-Ordner in `preise.sqlite`. Verwende nur Preislisten, die du für diesen Zweck nutzen darfst. Für Österreich und Deutschland kannst du eigene Daten, Angebote und geeignete lizenzierte Listen im Austauschformat verwenden. COST rechnet Südtiroler Preise nicht in andere Regionen um.
+
+1. Wähle **Neuer Preis** oder **Aus LV übernehmen**. Ergänze Gewerk, Code, Leistung, Einheit, Preis, Beleg, Preisstand, Gültigkeit und gegebenenfalls Anbieter. **Bearbeiten** erlaubt eine Korrektur oder eine prozentuale Fortschreibung mit neuem Stand und Beleg. Die Berechnung rundet auf Cent. Eine Fortschreibung ist eine eigene Annahme.
+2. Region, Code, Gewerk, Bezugseinheit und Anbieter bilden eine Preisreihe. Für denselben Stand musst du eine Korrektur bestätigen. **Verlauf** erhält die vorherigen Werte und archivierte Preise. Bibliotheksänderungen sind nach dem Speichern projektübergreifend wirksam. Die im Projekt verwendeten Preise bleiben als Kopie mit Beleg erhalten.
+3. **Preise fortschreiben** zeigt den jüngsten gültigen Stand für passende Reihen und rechnet die Auswirkung vor. Wähle die Änderungen einzeln aus. Mehrdeutige Anbieter direkt vergleichen. Die Auswahl der fachlich richtigen Leistung bleibt bei dir. Bei parallelen Änderungen zuerst die Bibliothek neu laden.
+4. Preislisten als CSV oder als JSON mit der Formatkennung `kionov.cost.preise/1` exportieren. Der Export enthält aktive Preise. Für CSV und TSV in UTF-8 sind die folgenden Spalten erforderlich.
+
+```text
+Region;Code;Gewerk;Position;Einheit;Waehrung;Netto;Preis;Preisstand;GueltigBis;Beleg
+```
+
+Waehrung muss EUR sein und Netto den Wert ja haben. Firma, Herkunft, Vorgaenger und Rechnung sind optional. Pro Datei sind bis zu 50.000 bepreiste Zeilen und 32 MiB möglich. Die Formate sind kein zertifizierter GAEB- oder ÖNORM-Austausch.
+
+## Angebote, Bindung und Prognose
+
+**Angebotsblatt erstellen** erzeugt eine lokale Datei mit den Leistungen und Mengen. Fülle Preis, Preisstand, GueltigBis, Beleg und Firma aus und lasse die Basis unverändert. Unbepreiste Zeilen bleiben beim Einlesen außen vor. **Angebote einlesen** vergleicht den Bezug zum Modell und LV. Bestätige die Auswahl und öffne den **Preisspiegel** an der Position. Alternativ ein Angebot direkt erfassen. Bei Mengenänderungen eine neue Angebotsrevision prüfen. Nur eine ausdrücklich leer gelassene Angebotsmenge erlaubt bei der manuellen Eingabe einen mengenunabhängigen Preis.
+
+**In C einsetzen** verwendet den Angebotspreis. **Bestehenden Auftrag zuordnen** erfasst die tatsächlich beauftragte Menge und den Betrag mit Angebotsbeleg. Es wird keine Bestellung versendet. Mit Aufträgen gilt für C der höhere Wert aus Kalkulation und Ist plus Restbindung. Gibst du die weiteren noch zu vergebenden Kosten ausdrücklich an, ergibt sich C aus Ist plus Restbindung plus dieser Eingabe. Null bedeutet vollständig vergeben. Der Auftragseffekt ist C abzüglich Kalkulation. Die Summe aus B, Mengeneffekt, Preiseffekt und Auftragseffekt ergibt bei vollständigen Angaben C.
+
+**Bericht** schreibt einen druckbaren internen HTML-Entwurf mit Rechenweg, offenen Angaben, Angeboten, Aufträgen und Mengenänderungen. Behandle ihn und den vollständigen JSON-Export vertraulich. Astra kann über den konfigurierten lokalen Modellserver ein Angebot anhand seiner Nummer vorschlagen. Prüfe Anbieter und Beleg in der Vorschau. Die lokale Rechenprüfung erfolgt unabhängig vom Modell.

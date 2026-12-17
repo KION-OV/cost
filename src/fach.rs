@@ -24,6 +24,8 @@ pub const KOPF: [&str; 12] = [
 ];
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)]
 pub struct Ansatz {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quelle: Option<crate::kalkulation::Tarif>,
     pub menge: String,
     pub preis: String,
     pub stand: String,
@@ -50,6 +52,9 @@ pub struct Aufmass {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)]
 #[serde(default)]
 pub struct Position {
+    pub offerten: Vec<crate::kalkulation::Tarif>,
+    pub restkosten: String,
+    pub import_verlauf: Vec<String>,
     pub messung: Option<Messung>,
     pub phase: String,
     pub brutto: bool,
@@ -79,6 +84,10 @@ pub struct Position {
 #[serde(deny_unknown_fields)]
 pub struct Fach {
     #[serde(default)]
+    pub region: String,
+    #[serde(default)]
+    pub wechsel: Vec<crate::kalkulation::Wechsel>,
+    #[serde(default)]
     pub buch: crate::projekt::Buch,
     pub positionen: Vec<Position>,
     pub stichtag: String,
@@ -89,6 +98,8 @@ pub struct Fach {
 }
 #[derive(Default, Debug, Serialize, PartialEq)]
 pub struct Werte {
+    pub kalkuliert: Option<i64>,
+    pub auftragseffekt: Option<i64>,
     pub budget: Option<i64>,
     pub b: Option<i64>,
     pub c: Option<i64>,
@@ -132,7 +143,7 @@ pub fn datum(s: &str) -> bool {
         && d > 0
         && d <= [0, 31, feb, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][m as usize]
 }
-fn betrag(q: i64, r: i64) -> Option<i64> {
+pub fn betrag(q: i64, r: i64) -> Option<i64> {
     let n = (q as i128 * r as i128 + 500) / 1000;
     (n <= 1_000_000_000_000).then_some(n as i64)
 }
@@ -217,6 +228,20 @@ impl Position {
     }
 }
 impl Position {
+    pub fn projektwerte(&self, tag: &str, region: &str) -> Werte {
+        let mut w = self.werte(tag);
+        if let Some(t) = &self.c.quelle {
+            if t.region != region || !t.angebotsbasis_passt(self) {
+                w.c = None;
+                w.preis = None;
+                w.kalkuliert = None;
+                w.auftragseffekt = None;
+                w.offen
+                    .push("Preisregion oder Angebotsbasis geändert. Preis neu prüfen.".into());
+            }
+        }
+        w
+    }
     pub fn werte(&self, tag: &str) -> Werte {
         let mut w = Werte::default();
         if self.name.trim().is_empty()
@@ -228,8 +253,23 @@ impl Position {
         if self.angebot.is_some() {
             w.offen.push("Neues Blatt prüfen".into())
         }
-        if let Err(e) = self.bindung() {
-            w.offen.push(e)
+        let bindung = self.bindung();
+        if let Err(e) = &bindung {
+            w.offen.push(e.clone())
+        }
+        if !self.c.quelle_passt()
+            || self.c.quelle.as_ref().is_some_and(|t| {
+                crate::kalkulation::einheit(&t.einheit)
+                    != crate::kalkulation::einheit(&self.einheit)
+            })
+        {
+            w.offen
+                .push("Preisquelle und Bezugseinheit passen nicht.".into());
+            return w;
+        }
+        if !self.posten.is_empty() && self.posten.iter().any(|b| b.datum.as_str() > tag) {
+            w.offen
+                .push("Beleg liegt nach dem Prognosestichtag.".into())
         }
 
         if self.waehrung != "EUR" {
@@ -241,7 +281,9 @@ impl Position {
             w.offen.push("Budget offen".into())
         }
         if self.einheit.is_empty()
-            || self.einheit != self.preiseinheit
+            || self.einheit == "%"
+            || crate::kalkulation::einheit(&self.einheit)
+                != crate::kalkulation::einheit(&self.preiseinheit)
             || (!self.waende.is_empty() && self.einheit != "m²")
         {
             w.offen.push(format!(
@@ -299,6 +341,30 @@ impl Position {
             w.preis = w.c.map(|c| c - mid);
         } else if w.b.is_some() && w.c.is_some() {
             w.offen.push("Zwischenbetrag zu groß".into())
+        }
+        w.kalkuliert = w.c;
+        if bindung.is_err() || self.posten.iter().any(|b| b.datum.as_str() > tag) {
+            w.c = None;
+            return w;
+        }
+        if let (Ok(b), Some(k)) = (bindung, w.kalkuliert) {
+            let gebunden = b.ist + b.rest;
+            let c = if self.posten.is_empty() {
+                if !self.restkosten.is_empty() {
+                    w.offen.push("Restkosten ohne Auftrag prüfen.".into())
+                }
+                k
+            } else if self.restkosten.trim().is_empty() {
+                gebunden.max(k)
+            } else if let Some(r) = dezimal(&self.restkosten, 2) {
+                gebunden + r
+            } else {
+                w.offen.push("Offene Restkosten prüfen.".into());
+                w.c = None;
+                return w;
+            };
+            w.auftragseffekt = Some(c - k);
+            w.c = Some(c);
         }
         w
     }
@@ -437,7 +503,34 @@ impl Fach {
         let mut count = 0;
         for z in &mut self.positionen {
             let alt = z.c.menge.clone();
+            let alt_beleg = z.regel.clone();
+            let alt_objekt = z.messung.clone();
+            let vorher = z.planwert().map(str::to_owned);
+            let quelle = alt_beleg
+                .as_ref()
+                .map(|r| r.quelle.clone())
+                .or_else(|| alt_objekt.as_ref().map(|m| m.bezug.clone()));
             if z.aktualisieren(p, false) {
+                if let Some(quelle) = quelle {
+                    let nachher = z.planwert().map(str::to_owned);
+                    self.wechsel.push(crate::kalkulation::Wechsel {
+                        code: z.code.clone(),
+                        alt: quelle,
+                        neu: p.bezug.clone(),
+                        vorher,
+                        nachher: nachher.clone(),
+                        eingabe: alt.clone(),
+                        einheit: z.einheit.clone(),
+                        entscheidung: if z.konflikt || nachher.is_none() {
+                            "offen"
+                        } else {
+                            "PLAN übernommen"
+                        }
+                        .into(),
+                        alt_beleg,
+                        alt_objekt,
+                    });
+                }
                 count += 1;
                 self.buch.protokoll.push(format!(
                     "{} · {} → {} {} · {}",
@@ -457,25 +550,41 @@ impl Fach {
     }
     pub fn summe(&self) -> Werte {
         let mut s = Werte::default();
-        let mut vals = [0; 5];
-        let mut counts = [0; 5];
+        let mut vals = [0; 7];
+        let mut counts = [0; 7];
         for z in &self.positionen {
-            let w = z.werte(&self.stichtag);
-            for (i, n) in [w.budget, w.b, w.c, w.menge, w.preis]
-                .into_iter()
-                .enumerate()
+            let w = z.projektwerte(&self.stichtag, &self.region);
+            for (i, n) in [
+                w.budget,
+                w.b,
+                w.c,
+                w.menge,
+                w.preis,
+                w.kalkuliert,
+                w.auftragseffekt,
+            ]
+            .into_iter()
+            .enumerate()
             {
                 if let Some(n) = n {
                     vals[i] += n;
                     counts[i] += 1
                 }
             }
+
             for e in w.offen {
                 s.offen.push(format!("{} · {e}", z.code))
             }
         }
-        [s.budget, s.b, s.c, s.menge, s.preis] =
-            std::array::from_fn(|i| (counts[i] > 0).then_some(vals[i]));
+        [
+            s.budget,
+            s.b,
+            s.c,
+            s.menge,
+            s.preis,
+            s.kalkuliert,
+            s.auftragseffekt,
+        ] = std::array::from_fn(|i| (counts[i] > 0).then_some(vals[i]));
         s
     }
     pub fn gueltig(&self) -> bool {
@@ -492,12 +601,12 @@ impl Fach {
         let Some(z) = self.positionen.get(i) else {
             return "Zuerst ein Kostenblatt importieren.".into();
         };
-        let w = z.werte(&self.stichtag);
+        let w = z.projektwerte(&self.stichtag, &self.region);
         let s = self.summe();
         if !w.offen.is_empty() {
             return format!("{} · {}", z.code, w.offen.join(" · "));
         }
-        format!("{} · {}. {} → {} {}. Die Menge ändert den Betrag um {}, der Preis um {}. {} Positionen ergeben {} netto{}.",z.code,z.quelle(),z.b.menge,z.c.menge,z.einheit,euro(w.menge),euro(w.preis),self.positionen.len(),euro(s.c),if s.offen.is_empty(){""}else{" (vorläufig)"})
+        format!("{} · {}. {} → {} {}. Die Menge ändert den Betrag um {}, der Preis um {}. Auftragseffekt {}. {} Positionen ergeben {} netto{}.",z.code,z.quelle(),z.b.menge,z.c.menge,z.einheit,euro(w.menge),euro(w.preis),euro(w.auftragseffekt),self.positionen.len(),euro(s.c),if s.offen.is_empty(){""}else{" (vorläufig)"})
     }
 }
 pub fn pruefe(p: &Plan) -> String {
@@ -550,11 +659,11 @@ mod tests {
         assert!(f.validieren(&p).is_err());
         let z = &mut f.positionen[2];
         z.c.preis.clear();
-        assert_eq!(z.werte(&f.stichtag).c, None);
+        assert_eq!(z.projektwerte(&f.stichtag, &f.region).c, None);
         z.c.preis = "0".into();
-        assert_eq!(z.werte(&f.stichtag).c, Some(0));
+        assert_eq!(z.projektwerte(&f.stichtag, &f.region).c, Some(0));
         z.einheit = "m³".into();
-        assert_eq!(z.werte(&f.stichtag).c, None);
+        assert_eq!(z.projektwerte(&f.stichtag, &f.region).c, None);
         assert!(f.export(&Plan::beispiel(), false).unwrap()["vorlaeufig"] == true);
         assert_eq!(betrag(1250, 2), Some(3));
     }
@@ -594,6 +703,6 @@ mod tests {
         assert_eq!(f.revision(&p), 1);
         assert!(f.positionen[2].konflikt);
         assert_eq!(f.positionen[2].c.menge, "25");
-        assert_eq!(f.positionen[2].werte(&f.stichtag).c, None);
+        assert_eq!(f.positionen[2].projektwerte(&f.stichtag, &f.region).c, None);
     }
 }

@@ -114,6 +114,22 @@ impl Auftrag {
 impl Fach {
     pub fn validieren(&self, p: &Plan) -> Ergebnis<()> {
         self.pruefe_buch()?;
+        for z in &self.positionen {
+            for t in z
+                .offerten
+                .iter()
+                .chain(z.c.quelle.iter())
+                .chain(z.b.quelle.iter())
+            {
+                t.pruefen()?
+            }
+            if z.offerten
+                .iter()
+                .any(|t| t.firma.trim().is_empty() || t.code != z.code)
+            {
+                return Err("Angebotsbezug ungültig.".into());
+            }
+        }
         if !self.gueltig()
             || self.basis.as_ref().is_some_and(|b| {
                 b.projekt_id != p.bezug.projekt_id || b.beispiel != p.bezug.beispiel
@@ -182,11 +198,21 @@ impl Fach {
             .positionen
             .iter()
             .map(|z| if gekoppelt{
- json!({"code":z.code,"gewerk":z.gewerk,"position":z.name,"phase":z.phase,"elemente":z.waende,"objekt":z.objekt,"messung":z.messung,"manuell":z.manuell,"aufmass":z.regel,"brutto":z.brutto,"mengeB":z.b.menge,"mengeC":z.c.menge,"einheit":z.einheit,"preisB":z.b.preis,"preisC":z.c.preis,"preisstand":z.c.stand,"gueltigBis":z.c.bis,"cent":z.werte(&self.stichtag)})
- }else{json!({"position":z,"cent":z.werte(&self.stichtag),"bindungCent":z.bindung().ok()})})
+ json!({"code":z.code,"gewerk":z.gewerk,"position":z.name,"phase":z.phase,"elemente":z.waende,"objekt":z.objekt,"messung":z.messung,"manuell":z.manuell,"aufmass":z.regel,"brutto":z.brutto,"mengeB":z.b.menge,"mengeC":z.c.menge,"einheit":z.einheit,"preisB":z.b.preis,"preisC":z.c.preis,"preisstand":z.c.stand,"gueltigBis":z.c.bis,"preisreferenz":z.c.quelle.as_ref().map(|t|t.id()),"bindungCent":z.bindung().ok(),"weitereKosten":z.restkosten,"cent":z.projektwerte(&self.stichtag,&self.region)})
+ }else{json!({"position":z,"cent":z.projektwerte(&self.stichtag,&self.region),"bindungCent":z.bindung().ok()})})
             .collect();
         let mut v = json!({"projekt":p.name,"quelle":p.bezug,"basis":self.basis,"fixtureOnly":p.bezug.beispiel,"status":"Entwurf","netto":true,"waehrung":"EUR","stichtag":self.stichtag,"regel":"Wandachse × Höhe, bei Netto v1 abzüglich Türen und Fenster, auf 0,001 m². Position auf Cent kaufmännisch gerundet. Menge vor Preis.","positionen":rows,"vorlaeufig":!s.offen.is_empty(),"summenCent":s});
+        v["region"] = json!(self.region);
+        v["prognoseregel"]=json!("Ist und Restbindung bilden die Untergrenze. Ohne Restkosteneingabe gilt der höhere Wert aus Kalkulation und Untergrenze. Sonst Untergrenze plus eingegebene Restkosten.");
         if !gekoppelt {
+            v["mengenwechsel"] = json!(self.wechsel);
+            v["status"] = json!(if self.buch.geprueft.is_some() {
+                "geprüft"
+            } else if self.uebernommen {
+                "übernommen"
+            } else {
+                "Entwurf"
+            });
             v["buch"] = json!(self.buch)
         }
         v

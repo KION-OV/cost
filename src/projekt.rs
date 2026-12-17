@@ -23,6 +23,10 @@ pub enum Art {
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Posten {
+    #[serde(default)]
+    pub angebot: Option<crate::kalkulation::Tarif>,
+    #[serde(default)]
+    pub menge: String,
     pub art: Art,
     pub nummer: String,
     pub auftrag: String,
@@ -41,6 +45,7 @@ impl Position {
     pub fn bindung(&self) -> Ergebnis<Bindung> {
         let mut ids = std::collections::BTreeSet::new();
         let mut orders = std::collections::BTreeMap::new();
+        let mut auftragstage = std::collections::BTreeMap::new();
         for x in &self.posten {
             let n = dezimal(&x.betrag, 2).ok_or("Nettobetrag prüfen.")?;
             if !datum(&x.datum)
@@ -49,15 +54,35 @@ impl Position {
             {
                 return Err("Datum oder eindeutige Belegnummer prüfen.".into());
             }
+            if let Some(t) = &x.angebot {
+                if !self.offerten.contains(t)
+                    || x.art != Art::Auftrag
+                    || x.firma != t.firma
+                    || x.datum < t.stand
+                    || x.datum > t.bis
+                    || crate::kalkulation::einheit(&self.einheit)
+                        != crate::kalkulation::einheit(&t.einheit)
+                    || dezimal(&x.menge, 3)
+                        .zip(dezimal(&t.preis, 2))
+                        .and_then(|(q, r)| betrag(q, r))
+                        != Some(n)
+                {
+                    return Err("Auftrag und Angebotsbeleg stimmen nicht überein.".into());
+                }
+            }
             if x.art == Art::Auftrag {
                 if x.firma.trim().is_empty() {
                     return Err("Auftragnehmer fehlt.".into());
                 }
                 orders.insert(x.nummer.trim(), (n, 0i64));
+                auftragstage.insert(x.nummer.trim(), x.datum.as_str());
             } else {
                 let (s, i) = orders
                     .get_mut(x.auftrag.trim())
                     .ok_or("Zuerst den zugehörigen Auftrag erfassen.")?;
+                if auftragstage[x.auftrag.trim()] > x.datum.as_str() {
+                    return Err("Beleg liegt vor dem Auftrag.".into());
+                }
                 match x.art {
                     Art::Nachtrag => *s += n,
                     Art::Minderung => *s -= n,
@@ -87,6 +112,8 @@ pub struct Stand {
     pub person: String,
     pub quelle: Bezug,
     pub tag: String,
+    #[serde(default)]
+    pub region: String,
     pub zeilen: Vec<Position>,
     pub beschluss: bool,
     pub basis: Option<String>,
@@ -132,7 +159,7 @@ impl Fach {
                 return Err("Das Budget ist bereits fixiert.".into());
             }
             if self.positionen.iter().any(|z| {
-                let w = z.werte(&self.stichtag);
+                let w = z.projektwerte(&self.stichtag, &self.region);
                 w.budget.is_none()
                     || w.b.is_none()
                     || z.name.trim().is_empty()
@@ -151,6 +178,7 @@ impl Fach {
             datum: e.datum.clone(),
             quelle: p.bezug.clone(),
             tag: self.stichtag.clone(),
+            region: self.region.clone(),
             zeilen: self.positionen.clone(),
             beschluss,
             basis: self.buch.fix.clone(),
@@ -243,18 +271,18 @@ impl Editor {
  if let Some(status)=&f.buch.geprueft{ui.label(format!("Fachlich geprüft · {status}"));}
  let mut laden=None;
  for (j,s) in f.buch.staende.iter().enumerate(){
- let alt=Fach{positionen:s.zeilen.clone(),stichtag:s.tag.clone(),..Default::default()}.summe();
+ let alt=Fach{positionen:s.zeilen.clone(),stichtag:s.tag.clone(),region:s.region.clone(),..Default::default()}.summe();
  ui.collapsing(format!("{} · {} · {}",s.name,s.datum,s.person),|ui|{
  ui.label(format!("{} · Budget {} · B {} · C {}",s.quelle.revision,euro(alt.budget),euro(alt.b),euro(alt.c)));
  for z in &s.zeilen{
- let w=z.werte(&s.tag);let diff=f.positionen.iter().find(|r|r.code==z.code).and_then(|r|r.werte(&f.stichtag).c).zip(w.c).map(|(x,y)|x-y);
+ let w=z.projektwerte(&s.tag,&s.region);let diff=f.positionen.iter().find(|r|r.code==z.code).and_then(|r|r.projektwerte(&f.stichtag,&f.region).c).zip(w.c).map(|(x,y)|x-y);
  ui.label(format!("{} · {} · C {} · Änderung {}",z.code,z.name,euro(w.c),euro(diff)));
  }
- if s.quelle==p.bezug&&s.zeilen.len()==f.positionen.len()&&s.zeilen.iter().zip(&f.positionen).all(|(a,b)|a.code==b.code&&a.einheit==b.einheit&&a.waehrung==b.waehrung&&(!b.preisfix||a.c.preis==b.c.preis))&&ui.button("Als neue Vorschau verwenden").clicked(){laden=Some(j)}
+ if s.region==f.region&&s.quelle==p.bezug&&s.zeilen.len()==f.positionen.len()&&s.zeilen.iter().zip(&f.positionen).all(|(a,b)|a.code==b.code&&a.einheit==b.einheit&&a.waehrung==b.waehrung&&(!b.preisfix||a.c.preis==b.c.preis))&&ui.button("Als neue Vorschau verwenden").clicked(){laden=Some(j)}
  });
  }
  if let Some(j)=laden{let s=&f.buch.staende[j];f.stichtag=s.tag.clone();for (z,a) in f.positionen.iter_mut().zip(&s.zeilen){
- z.c=a.c.clone();z.waende=a.waende.clone();z.regel=a.regel.clone();z.brutto=a.brutto;z.objekt=a.objekt.clone();z.messung=a.messung.clone();z.manuell=a.manuell;z.mengenbeleg=a.mengenbeleg.clone();z.konflikt=a.konflikt;z.preisfix|=a.preisfix;
+ z.restkosten=a.restkosten.clone();z.c=a.c.clone();z.waende=a.waende.clone();z.regel=a.regel.clone();z.brutto=a.brutto;z.objekt=a.objekt.clone();z.messung=a.messung.clone();z.manuell=a.manuell;z.mengenbeleg=a.mengenbeleg.clone();z.konflikt=a.konflikt;z.preisfix|=a.preisfix;
  }}
  });
         ui.collapsing("Vergabe und Ist-Kosten · EUR netto", |ui| {
@@ -404,6 +432,7 @@ impl Editor {
                     .button("Vergleich abschließen und aktuelle Werte behalten")
                     .clicked()
                 {
+                    z.import_verlauf.push(z.import_hash.clone());
                     z.import_hash = a.hash;
                     z.angebot = None
                 }
@@ -441,6 +470,19 @@ impl Editor {
                 }
             }
             let b = &mut self.beleg;
+            if let Some(t) = &b.angebot {
+                ui.label(format!(
+                    "Angebot {} · {} {} zu {} EUR",
+                    t.beleg, b.menge, t.einheit, t.preis
+                ));
+                if ui
+                    .button("Angebotsbezug für manuelle Korrektur lösen")
+                    .clicked()
+                {
+                    b.angebot = None;
+                    b.menge.clear()
+                }
+            }
             ui.horizontal_wrapped(|ui| {
                 for a in [
                     Art::Auftrag,
@@ -527,6 +569,8 @@ mod tests {
             (Art::Rechnung, "R", "400"),
         ] {
             z.posten.push(Posten {
+                angebot: None,
+                menge: String::new(),
                 art,
                 nummer: nummer.into(),
                 betrag: betrag.into(),

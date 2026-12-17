@@ -89,6 +89,7 @@ impl Blatt {
                 return Err(format!("Code fehlt oder ist doppelt in Zeile {zeile}."));
             }
             let b = Ansatz {
+                quelle: None,
                 menge: s(4),
                 preis: s(5),
                 stand: s(9),
@@ -106,7 +107,7 @@ impl Blatt {
                 Sha256::digest(serde_json::to_vec(&(row, self.map)).unwrap())
             );
             if let Some(z) = f.positionen.iter_mut().find(|z| z.code == code) {
-                if z.import_hash == hash {
+                if z.import_hash == hash || z.import_verlauf.contains(&hash) {
                     continue;
                 }
                 if (!s(1).is_empty() && s(1) != z.gewerk)
@@ -219,7 +220,7 @@ pub fn csv(f: &Fach, path: &Path) -> Ergebnis<()> {
         return Err("LV und neuen CSV-Dateinamen wählen.".into());
     }
     let mut text = format!(
-        "\u{feff}{};BudgetCent;PrognoseBCent;PrognoseCCent;Offen;Phase;Mengenbeleg;Status\r\n",
+        "\u{feff}{};BudgetCent;PrognoseBCent;PrognoseCCent;Offen;Phase;Mengenbeleg;Status;Region;KalkulationCent;AuftragseffektCent;IstCent;RestbindungCent;WeitereKostenEUR;Preisreferenz\r\n",
         KOPF.join(";")
     );
     let status = if f.summe().offen.is_empty() {
@@ -228,7 +229,7 @@ pub fn csv(f: &Fach, path: &Path) -> Ergebnis<()> {
         "Vorläufig netto"
     };
     for z in &f.positionen {
-        let w = z.werte(&f.stichtag);
+        let w = z.projektwerte(&f.stichtag, &f.region);
         let mut row = vec![
             &z.code,
             &z.gewerk,
@@ -252,11 +253,18 @@ pub fn csv(f: &Fach, path: &Path) -> Ergebnis<()> {
             z.phase.clone(),
             z.quelle(),
             status.into(),
+            f.region.clone(),
+            w.kalkuliert.map(|n| n.to_string()).unwrap_or_default(),
+            w.auftragseffekt.map(|n| n.to_string()).unwrap_or_default(),
+            z.bindung().map(|b| b.ist.to_string()).unwrap_or_default(),
+            z.bindung().map(|b| b.rest.to_string()).unwrap_or_default(),
+            z.restkosten.clone(),
+            z.c.quelle.as_ref().map(|t| t.id()).unwrap_or_default(),
         ]);
-        if row
-            .iter()
-            .any(|s| s.trim_start().starts_with(['=', '+', '-', '@']) || s.contains(['\n', '\r']))
-        {
+        if row.iter().any(|s| {
+            (s.trim_start().starts_with(['=', '+', '-', '@']) && s.parse::<i64>().is_err())
+                || s.contains(['\n', '\r'])
+        }) {
             return Err(format!(
                 "{} · Formelzeichen am Feldanfang oder Zeilenumbruch prüfen.",
                 z.code
