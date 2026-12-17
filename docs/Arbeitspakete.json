@@ -1,0 +1,42 @@
+[
+  {
+    "code": "COST-01",
+    "product": "KIONOV.cost",
+    "title": "Positionsbaum und Import",
+    "detail": "Datei, Zeile, Währung, Preisstand, Menge und Einheit je Position sichern. Fehlende Beträge von einem ausdrücklichen Nullpreis unterscheiden.",
+    "accept": "Ein m²-Ansatz und eine m³-Menge stoppen die Berechnung dieser Position. Derselbe Quellenimport ist wiederholbar ohne Dubletten.",
+    "source": "PLAN · quantities",
+    "order": 1,
+    "state": "Vorgeschlagen"
+  },
+  {
+    "code": "COST-02",
+    "product": "KIONOV.cost",
+    "title": "Budget und Prognosen",
+    "detail": "Unveränderlichen Budgetstand mit separaten Prognosen speichern. Dezimalrechnung, Positionsrundung und Summierung festlegen.",
+    "accept": "Die sieben Budgetzeilen ergeben 840.000 €. Prognose B summiert sich auf 847.000 €. Die neue Vorschau schreibt weder B noch das Budget um.",
+    "source": "PLAN · quantities",
+    "order": 2,
+    "state": "Vorgeschlagen"
+  },
+  {
+    "code": "COST-03",
+    "product": "KIONOV.cost",
+    "title": "Astra und Ursachen",
+    "detail": "Die geänderte Menge von 03.02 im Mengenblatt markieren und vom Einzelwert zur Gesamtänderung führen.",
+    "accept": "400 auf 440 m² bei 180 €/m² ändern 72.000 auf 79.200 €. C summiert sich auf 854.200 €, davon 14.200 € über Budget. Preisanteil der Änderung ist null.",
+    "source": "PLAN · quantities",
+    "order": 3,
+    "state": "Vorgeschlagen"
+  },
+  {
+    "code": "COST-04",
+    "product": "KIONOV.cost",
+    "title": "Ausgabe und Nachvollziehbarkeit",
+    "detail": "Einzelpositionen, Summen, Nettovermerk und ungelöste Zuordnungen zusammen exportieren.",
+    "accept": "Aus einem Export lassen sich dieselben Summen rekonstruieren. Jede offene Position kennzeichnet die Summe als vorläufig.",
+    "source": "PLAN · quantities",
+    "order": 4,
+    "state": "Vorgeschlagen"
+  }
+]
