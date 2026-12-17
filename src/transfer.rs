@@ -70,7 +70,7 @@ impl Auftrag {
                         &b.digest,
                     )
                 || self.focus.iter().collect::<BTreeSet<_>>().len() != self.focus.len()
-                || self.focus.iter().any(|id| p.index(id).is_none())
+                || self.focus.iter().any(|id| !p.hat_objekt(id))
             {
                 return Err(
                     "PLAN-Auftrag, Fokus und geöffneter Stand stimmen nicht überein.".into(),
@@ -145,7 +145,7 @@ impl Fach {
         let mut objekte = BTreeSet::new();
         for z in &self.positionen {
             if let Some(id) = &z.objekt {
-                if !objekte.insert((id, &z.einheit)) {
+                if !objekte.insert((id, crate::kalkulation::einheit(&z.einheit))) {
                     return Err(format!(
                         "{} · Objekt mehrfach mit derselben Einheit verknüpft.",
                         z.code
@@ -167,6 +167,7 @@ impl Fach {
                         || z.objekt.as_ref() != Some(&m.id)
                         || !z.waende.is_empty()
                         || test.aktualisieren(p, false)
+                        || test.messung != z.messung
                         || (!z.manuell && m.wert.as_deref().unwrap_or_default() != z.c.menge)
                     {
                         return Err("Objektbezug oder Menge passt nicht zum PLAN-Stand.".into());
@@ -201,7 +202,7 @@ impl Fach {
  json!({"code":z.code,"gewerk":z.gewerk,"position":z.name,"phase":z.phase,"elemente":z.waende,"objekt":z.objekt,"messung":z.messung,"manuell":z.manuell,"aufmass":z.regel,"brutto":z.brutto,"mengeB":z.b.menge,"mengeC":z.c.menge,"einheit":z.einheit,"preisB":z.b.preis,"preisC":z.c.preis,"preisstand":z.c.stand,"gueltigBis":z.c.bis,"preisreferenz":z.c.quelle.as_ref().map(|t|t.id()),"bindungCent":z.bindung().ok(),"weitereKosten":z.restkosten,"cent":z.projektwerte(&self.stichtag,&self.region)})
  }else{json!({"position":z,"cent":z.projektwerte(&self.stichtag,&self.region),"bindungCent":z.bindung().ok()})})
             .collect();
-        let mut v = json!({"projekt":p.name,"quelle":p.bezug,"basis":self.basis,"fixtureOnly":p.bezug.beispiel,"status":"Entwurf","netto":true,"waehrung":"EUR","stichtag":self.stichtag,"regel":"Wandachse × Höhe, bei Netto v1 abzüglich Türen und Fenster, auf 0,001 m². Position auf Cent kaufmännisch gerundet. Menge vor Preis.","positionen":rows,"vorlaeufig":!s.offen.is_empty(),"summenCent":s});
+        let mut v = json!({"projekt":p.name,"quelle":p.bezug,"basis":self.basis,"fixtureOnly":p.bezug.beispiel,"status":"Entwurf","netto":true,"waehrung":"EUR","stichtag":self.stichtag,"regel":"Wandachse × Höhe, bei Netto v1 abzüglich Türen und Fenster, auf 0,001 m². Platten netto aus Kontur abzüglich PLAN-Treppenaustritt, Volumen je Schicht mit ungerundeter Nettofläche. Position auf Cent kaufmännisch gerundet. Menge vor Preis.","positionen":rows,"vorlaeufig":!s.offen.is_empty(),"summenCent":s});
         v["region"] = json!(self.region);
         v["prognoseregel"]=json!("Ist und Restbindung bilden die Untergrenze. Ohne Restkosteneingabe gilt der höhere Wert aus Kalkulation und Untergrenze. Sonst Untergrenze plus eingegebene Restkosten.");
         if !gekoppelt {

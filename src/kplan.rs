@@ -258,7 +258,7 @@ mod tests {
         ));
         fs::create_dir(&root).unwrap();
         let file = root.join("Test.kplan");
-        let project=br#"{"book":{"meta":{"project":"Leseprobe","uid":"LOCAL-1","revision":"D"}},"levels":[[1]],"other":[]}"#.to_vec();
+        let project = serde_json::to_vec(&crate::platten::tests::kopf()).unwrap();
         let obj=br#"{"item":{"id":1,"kind":"wall","a":{"x":1.0,"y":0.0},"b":{"x":5.5,"y":0.0},"thick":0.24,"height":3.0,"sill":0.0,"host":0},"parameters":{"wall":{"origin":{"x":1.0,"y":0.0},"tangent":{"x":1.0,"y":0.0},"normal":{"x":0.0,"y":1.0},"length":4.5}}}"#.to_vec();
         let mut img = Image {
             project,
@@ -297,6 +297,14 @@ mod tests {
         let stop = AtomicBool::new(false);
         let doc = Plan::oeffnen(&file, &stop).unwrap();
         assert_eq!(doc.name, "Leseprobe");
+        let oben = doc.platte("slab/0").unwrap();
+        assert_eq!(oben.geschoss, 1);
+        assert_eq!(oben.ebene, "storey/0");
+        assert!((oben.netto.unwrap() - 56.7).abs() < 1e-8);
+        assert!((oben.mass("m³").unwrap() - 11.34).abs() < 1e-8);
+        assert!((doc.platte("slab/1").unwrap().ffb.unwrap() + 2.9).abs() < 1e-8);
+        assert!((doc.platte("roof-slab").unwrap().ok.unwrap() - 3.3).abs() < 1e-8);
+        assert_eq!(doc.platte("roof-slab").unwrap().netto, Some(60.));
         assert_eq!(doc.teile[0].laenge(), 4.5);
         assert_eq!(doc.bezug.revision, "D · Stand 1");
         assert!(!doc.bezug.beispiel);

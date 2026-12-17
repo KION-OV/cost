@@ -16,20 +16,26 @@ use std::{
     time::Duration,
 };
 
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize, Debug, Default)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Vorschlag {
-    grund: String,
-    #[serde(default)]
-    angebot: Option<usize>,
+    pub(crate) grund: String,
     #[serde(skip)]
-    beleg: String,
+    pub(crate) ziel: Option<String>,
+    #[serde(skip)]
+    pub(crate) budget: Option<String>,
+    #[serde(skip)]
+    pub(crate) rest: Option<String>,
     #[serde(default)]
-    menge: Option<String>,
+    pub(crate) angebot: Option<usize>,
+    #[serde(skip)]
+    pub(crate) beleg: String,
     #[serde(default)]
-    preis: Option<String>,
+    pub(crate) menge: Option<String>,
     #[serde(default)]
-    quelle: Option<String>,
+    pub(crate) preis: Option<String>,
+    #[serde(default)]
+    pub(crate) quelle: Option<String>,
 }
 struct Lauf {
     stop: Arc<AtomicBool>,
@@ -50,12 +56,13 @@ pub struct Astra {
     basis: Option<(Bezug, Fach, usize)>,
     offline: bool,
     nur_menge: bool,
+    dialog: crate::gespraech::Dialog,
 }
 impl Default for Astra {
     fn default() -> Self {
         Self {
-            port: std::env::var("KIONOV_COST_PORT").unwrap_or_else(|_| "11434".into()),
-            modell: std::env::var("KIONOV_COST_MODEL").unwrap_or_default(),
+            port: std::env::var("KIONOV_COST_PORT").unwrap_or_else(|_| "18473".into()),
+            modell: std::env::var("KIONOV_COST_MODEL").unwrap_or_else(|_| "grat".into()),
             frage: String::new(),
             fehler: String::new(),
             lauf: None,
@@ -63,10 +70,11 @@ impl Default for Astra {
             basis: None,
             offline: false,
             nur_menge: false,
+            dialog: Default::default(),
         }
     }
 }
-fn anfrage(modell: &str, frage: &str, f: &Fach, i: usize) -> Value {
+pub(crate) fn anfrage(modell: &str, frage: &str, f: &Fach, i: usize) -> Value {
     let z = &f.positionen[i];
     let angebote=z.offerten.iter().enumerate().map(|(i,t)|json!({"nummer":i+1,"einheit":t.einheit,"preis":t.preis,"stand":t.stand,"bis":t.bis,"passend":t.passt(z,&f.region,&f.stichtag).is_ok()})).collect::<Vec<_>>();
     let daten = json!({"angebote":angebote,"stichtag":f.stichtag,"region":f.region,"bindungCent":z.bindung().ok(),"weitereKostenEUR":z.restkosten,"mengenKonflikt":z.konflikt,"code":z.code,"gewerk":z.gewerk,"position":z.name,"phase":z.phase,"einheit":z.einheit,"mengeB":z.b.menge,"mengeC":z.c.menge,"preisB":z.b.preis,"preisC":z.c.preis,"preisFix":z.preisfix,"planMenge":z.regel.as_ref().and_then(|a|a.netto.as_ref()).or_else(||z.messung.as_ref().and_then(|m|m.wert.as_ref())),"positionCent":z.projektwerte(&f.stichtag,&f.region),"summenCent":f.summe()});
@@ -112,7 +120,16 @@ fn auswerten(bytes: &[u8]) -> Ergebnis<Vorschlag> {
     }
     Ok(a)
 }
+#[cfg(test)]
 fn senden(port: u16, body: Value, stop: Arc<AtomicBool>) -> Ergebnis<Vorschlag> {
+    anrufen(port, body, stop, None)
+}
+fn anrufen(
+    port: u16,
+    body: Value,
+    stop: Arc<AtomicBool>,
+    kontext: Option<&Fach>,
+) -> Ergebnis<Vorschlag> {
     if body["model"] == "grat" && port != 18473 {
         return Err("Grat verwendet den lokalen Port 18473.".into());
     }
@@ -140,7 +157,7 @@ fn senden(port: u16, body: Value, stop: Arc<AtomicBool>) -> Ergebnis<Vorschlag> 
             "--max-filesize",
             "65536",
             "--max-time",
-            "180",
+            "300",
             "--connect-timeout",
             "3",
             "-fsS",
@@ -190,6 +207,25 @@ fn senden(port: u16, body: Value, stop: Arc<AtomicBool>) -> Ergebnis<Vorschlag> 
     if bytes.len() > 65536 {
         return Err("Antwort zu groß.".into());
     }
+    if body["tools"][0]["function"]["name"] == "kosten_dialog" {
+        let res: Value = serde_json::from_slice(&bytes)
+            .map_err(|_| "Das lokale Modell hat keine lesbare Antwort geliefert.")?;
+        let calls = res["choices"][0]["message"]["tool_calls"]
+            .as_array()
+            .ok_or(
+            "Das Modell hat kein Kostenwerkzeug gewählt. Bitte formuliere die Änderung genauer.",
+        )?;
+        if calls.len() != 1 || calls[0]["function"]["name"] != "kosten_dialog" {
+            return Err("Bitte beschreibe eine Änderung pro Vorschau.".into());
+        }
+        let arg = calls[0]["function"]["arguments"]
+            .as_str()
+            .ok_or("Angaben zum Werkzeug fehlen.")?;
+        let w: crate::gespraech::Wunsch = serde_json::from_str(arg).map_err(|_| {
+            "Die Antwort ist unvollständig. Welche Leistung und welcher Wert sind gemeint?"
+        })?;
+        return w.pruefen(kontext.ok_or("Kostenkontext fehlt.")?);
+    }
     let v = auswerten(&bytes)?;
     if body["tools"][0]["function"]["parameters"]["properties"]
         .get("preis")
@@ -204,6 +240,23 @@ impl Vorschlag {
     pub(crate) fn vorschau(&self, f: &Fach, i: usize) -> Ergebnis<Fach> {
         let mut neu = f.clone();
         let z = neu.positionen.get_mut(i).ok_or("Position fehlt.")?;
+        if self.ziel.as_ref().is_some_and(|id| id != &z.code) {
+            return Err("Zielposition stimmt nicht mehr.".into());
+        }
+        if let Some(r) = &self.rest {
+            if z.posten.is_empty() {
+                return Err("Noch kein Auftrag erfasst. Bitte zuerst die Vergabe prüfen.".into());
+            }
+            dezimal(r, 2).ok_or("Restkosten prüfen.")?;
+            z.restkosten = r.clone()
+        }
+        if let Some(b) = &self.budget {
+            if f.buch.fixiert() {
+                return Err("Budgetbeschluss ist gesperrt.".into());
+            }
+            dezimal(b, 2).ok_or("Budget prüfen.")?;
+            z.budget = b.clone()
+        }
         if let Some(n) = self.angebot {
             let t = n
                 .checked_sub(1)
@@ -217,6 +270,9 @@ impl Vorschlag {
             z.c.menge = q.clone();
             z.manuell = true;
             z.mengenbeleg = "Astra · manuelle Korrektur".into();
+            if z.konflikt {
+                return Err("Zuerst den offenen PLAN-Konflikt an der Position klären.".into());
+            }
         }
         if let Some(q) = &self.quelle {
             match q.as_str() {
@@ -267,7 +323,13 @@ impl Vorschlag {
     }
 }
 impl Astra {
-    pub fn zeigen(&mut self, ui: &mut Ui, p: &Plan, f: &Fach, i: usize) -> Option<(Fach, String)> {
+    pub fn zeigen(
+        &mut self,
+        ui: &mut Ui,
+        p: &Plan,
+        f: &Fach,
+        i: usize,
+    ) -> Option<(Fach, String, usize)> {
         let mut result = None;
         if self
             .basis
@@ -277,16 +339,32 @@ impl Astra {
             self.lauf = None;
             self.antwort = None;
             self.basis = None;
+            self.dialog.zuletzt = None;
             self.fehler = "Auswahl oder Daten geändert. Bitte neu anfragen.".into();
         }
         if let Some(l) = &self.lauf {
             ui.ctx().request_repaint_after(Duration::from_millis(150));
             match l.antwort.try_recv() {
                 Ok(Ok(a)) => {
+                    let ziel = a
+                        .ziel
+                        .clone()
+                        .unwrap_or_else(|| f.positionen[i].code.clone());
+                    self.dialog.zuletzt = Some(ziel.clone());
+                    let daten = if let Some(ref q) = a.menge {
+                        format!("Menge {q}")
+                    } else if let Some(ref r) = a.preis {
+                        format!("Preis {r} EUR")
+                    } else {
+                        String::new()
+                    };
+                    self.dialog
+                        .merken("assistant", format!("{} · {} · {}", ziel, daten, a.grund));
                     self.antwort = Some(a);
                     self.lauf = None
                 }
                 Ok(Err(e)) => {
+                    self.dialog.merken("assistant", e.clone());
                     self.fehler = e;
                     self.lauf = None
                 }
@@ -297,28 +375,49 @@ impl Astra {
                 }
             }
         }
-        ui.collapsing("KI auf diesem Rechner",|ui|{
- ui.label("Nur einen eigenen Offline-Server verwenden. Die Anfrage enthält die gewählte Position, Mengen, Preise, Angebotswerte ohne Firmennamen, Bindungen und offene Punkte.");
+        ui.separator();
+        ui.strong("Gespräch mit Astra");
+        if f.positionen.is_empty() {
+            ui.label("Lege zuerst eine Position an oder importiere ein LV.");
+            return None;
+        }
+        let i = i.min(f.positionen.len() - 1);
+        ui.push_id("astra-dialog",|ui|{
+ CollapsingHeader::new("Lokales Modell").default_open(!self.offline).show(ui,|ui|{
+ ui.label("Nur einen eigenen Offline-Server verwenden. Die Anfrage enthält Gesprächsverlauf, LV-Auszug, Auswahl, Mengen, Kosten und Angebotswerte.");
  ui.horizontal(|ui|{ui.label("Port");ui.add(TextEdit::singleline(&mut self.port).desired_width(68.));});
  ui.add(TextEdit::singleline(&mut self.modell).hint_text("Lokale Modellkennung"));
  ui.checkbox(&mut self.nur_menge,"Nur Menge korrigieren");
  ui.checkbox(&mut self.offline,"Modell läuft lokal ohne Weiterleitung");
+ });
+ if !self.dialog.verlauf.is_empty(){
+ ScrollArea::vertical().id_salt("astra-verlauf").max_height(155.).stick_to_bottom(true).show(ui,|ui|{
+ for(wer,text)in &self.dialog.verlauf{ui.label(format!("{} · {}",if wer=="user"{"Du"}else{"Astra"},text));}
+ });
+ if ui.button("Gespräch löschen").clicked(){self.dialog=Default::default();self.antwort=None;self.lauf=None;self.basis=None;self.frage.clear();self.fehler.clear()}
+ }
+ ui.label(format!("Auswahl · {} · {}",f.positionen[i].code,f.positionen[i].name));
  ui.add(TextEdit::multiline(&mut self.frage).desired_rows(2).hint_text("Was soll Astra prüfen oder ändern?").char_limit(1800));
  if self.lauf.is_some(){
  if ui.button("Anfrage abbrechen").clicked(){self.lauf=None;self.basis=None;self.fehler="Abgebrochen.".into()}
- }else if ui.add_enabled(self.offline&&i<f.positionen.len()&&!self.modell.trim().is_empty()&&!self.frage.trim().is_empty(),Button::new("Lokale KI anfragen")).clicked(){
+ }else if ui.add_enabled(self.offline&&i<f.positionen.len()&&!self.modell.trim().is_empty()&&!self.frage.trim().is_empty(),Button::new("Astra fragen")).clicked(){
  self.fehler.clear();self.antwort=None;
  let Ok(port)=self.port.parse::<u16>()else{self.fehler="Ungültiger Port.".into();return};
  if let Err(e)=p.aktuell(){self.fehler=e;return}
  self.basis=Some((p.bezug.clone(),f.clone(),i));
  let (tx,antwort)=mpsc::channel();let stop=Arc::new(AtomicBool::new(false));let flag=stop.clone();
- let body=if self.nur_menge{mengenanfrage(&self.modell,&self.frage,f,i)}else{anfrage(&self.modell,&self.frage,f,i)};
- std::thread::spawn(move||{let _=tx.send(senden(port,body,flag));});
+ let body=if self.nur_menge{mengenanfrage(&self.modell,&self.frage,f,i)}else{self.dialog.anfrage(&self.modell,&self.frage,f,i)};
+ self.dialog.merken("user",std::mem::take(&mut self.frage));
+ let kontext=f.clone();
+ std::thread::spawn(move||{let _=tx.send(anrufen(port,body,flag,Some(&kontext)));});
  self.lauf=Some(Lauf{stop,antwort});
  }
  let mut weg=false;
  if let Some(a)=&mut self.antwort{
- ui.strong("KI-Vorschlag · noch unverändert");ui.label(&a.grund);
+ let i=a.ziel.as_ref().and_then(|code|f.positionen.iter().position(|z|&z.code==code)).unwrap_or(i);
+ let z=&f.positionen[i];
+ ui.strong(format!("{} · {} · Vorschau",z.code,z.name));
+ ui.label(format!("Bisher {} {} × {} EUR/{}",z.c.menge,z.einheit,z.c.preis,z.preiseinheit));
  if let Some(q)=&mut a.quelle{ui.horizontal(|ui|{ui.label("Menge aus");ui.selectable_value(q,"B".into(),"B");ui.selectable_value(q,"PLAN".into(),"PLAN");});}
  if let Some(n)=&mut a.angebot{
  ui.label("Angebotsauswahl prüfen");
@@ -327,22 +426,28 @@ impl Astra {
  });
  if let Some(t)=n.checked_sub(1).and_then(|j|f.positionen[i].offerten.get(j)){ui.label(format!("{} · {} · {} EUR/{}",t.firma,t.beleg,t.preis,t.einheit));}
  }
- for (label,v) in [("Menge",&mut a.menge),("Preis in EUR",&mut a.preis)]{
+ for (label,v) in [("Menge",&mut a.menge),("Einheitspreis in EUR",&mut a.preis),("Budget in EUR",&mut a.budget),("Noch zu vergeben in EUR",&mut a.rest)]{
  if let Some(v)=v{ui.label(label);ui.text_edit_singleline(v);}
  }
  if a.preis.is_some(){ui.label("Preisbeleg für die Änderung");ui.text_edit_singleline(&mut a.beleg);}
  match a.vorschau(f,i){
  Ok(neu)=>{
  ui.label(neu.empfehlung(i));
- if neu!=*f&&ui.button("In Vorschau C einsetzen").clicked(){
- match p.aktuell(){Ok(())=>{result=Some((neu,a.grund.clone()));weg=true},Err(e)=>self.fehler=e}
+ let b=f.summe();let n=neu.summe();
+ if b.offen.is_empty()&&n.offen.is_empty(){
+ ui.label(format!("Prognose C · {} → {} · Änderung {}",euro(b.c),euro(n.c),euro(n.c.zip(b.c).map(|(x,y)|x-y))));
+ }else{ui.label("Offene Angaben · Summen vorläufig.");}
+ ui.label(format!("Budget {} · Ist {} · Restbindung {}",euro(dezimal(&neu.positionen[i].budget,2)),euro(z.bindung().ok().map(|b|b.ist)),euro(z.bindung().ok().map(|b|b.rest))));
+
+ if neu!=*f&&ui.button("In den Kostenentwurf einsetzen").clicked(){
+ match p.aktuell(){Ok(())=>{self.dialog.merken("assistant",format!("Im Entwurf eingesetzt · {}",neu.empfehlung(i)));result=Some((neu,a.grund.clone(),i));weg=true},Err(e)=>self.fehler=e}
  }
  },Err(e)=>{ui.label(e);}
  }
  weg|=ui.button("Vorschlag verwerfen").clicked();
  }
- if weg{self.antwort=None;self.basis=None}
- if !self.fehler.is_empty(){ui.label(&self.fehler);}
+ if weg{if result.is_none(){self.dialog.merken("assistant","Vorschlag verworfen.".into())}self.antwort=None;self.basis=None}
+ if !self.fehler.is_empty(){if self.dialog.verlauf.last().is_none_or(|(_,t)|t!=&self.fehler){ui.label(&self.fehler);}ui.label("Du kannst die Position auch direkt im LV bearbeiten.");}
  });
         result
     }
@@ -361,13 +466,15 @@ mod tests {
         assert_eq!((&a.modell[..], &a.port[..]), ("grat", "18473"));
         let f = Fach::neu(&Plan::beispiel());
         let vorher = f.clone();
-        let body=mengenanfrage(&a.modell,"Korrigiere ausschließlich die Menge in C von 440 auf 421 m². Verwende menge als Zeichenfolge 421 und eine kurze Begründung. Preis unverändert lassen.",&f,2);
-        let v = senden(
+        let body=a.dialog.anfrage(&a.modell,"Von der Fassade sind's jetzt nur noch vierhunderteinundzwanzig Quadratmeter. Was macht das beim Preis aus?",&f,0);
+        let v = anrufen(
             a.port.parse().unwrap(),
             body,
             Arc::new(AtomicBool::new(false)),
+            Some(&f),
         )
         .unwrap();
+        assert_eq!(v.ziel.as_deref(), Some("03.02"));
         println!("Grat-Vorschlag {v:?}");
         let neu = v.vorschau(&f, 2).unwrap();
         assert_eq!(f, vorher);

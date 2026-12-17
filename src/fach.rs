@@ -149,6 +149,8 @@ pub fn betrag(q: i64, r: i64) -> Option<i64> {
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Messung {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub platte: Option<crate::platten::Platte>,
     pub bezug: Bezug,
     pub id: String,
     pub art: String,
@@ -165,8 +167,14 @@ impl Messung {
             geschoss: 0,
             einheit: einheit.into(),
             wert: None,
+            platte: None,
         };
-        if let Some(i) = p.index(id) {
+        if let Some(t) = p.platte(id) {
+            m.art = t.art.clone();
+            m.geschoss = t.geschoss;
+            m.wert = t.mass(einheit).map(|v| format!("{v:.3}"));
+            m.platte = Some(t.clone());
+        } else if let Some(i) = p.index(id) {
             let v = &p.teile[i];
             m.art = v.art.clone();
             m.geschoss = v.geschoss;
@@ -200,15 +208,43 @@ impl Position {
                     return false;
                 }
                 neu.bezug = p.bezug.clone();
+                // Lage, Höhen und neu sortierte Geschosse im Beleg fortführen, ohne Korrekturen zu verlieren.
+                if let (Some(a), Some(b)) = (&alt.platte, &neu.platte) {
+                    if a.ebene == b.ebene
+                        && a.slot.split('/').next() == b.slot.split('/').next()
+                        && a.kontur == b.kontur
+                        && a.loch == b.loch
+                        && alt.einheit == neu.einheit
+                        && alt.wert == neu.wert
+                        && (crate::kalkulation::einheit(&self.einheit) != "m³"
+                            || a.dicke == b.dicke)
+                    {
+                        self.messung = Some(neu);
+                        return false;
+                    }
+                }
             }
         }
-        if self.manuell && !wahl {
+        let versetzt = !wahl
+            && self
+                .messung
+                .as_ref()
+                .and_then(|m| m.platte.as_ref())
+                .zip(neu.platte.as_ref())
+                .is_some_and(|(a, b)| {
+                    a.ebene != b.ebene || a.slot.split('/').next() != b.slot.split('/').next()
+                });
+        if (self.manuell || versetzt || self.konflikt) && !wahl {
+            self.manuell = true;
             self.konflikt = true
         } else {
             self.manuell = false;
             self.konflikt = false;
             self.mengenbeleg.clear();
             self.c.menge = neu.wert.clone().unwrap_or_default()
+        }
+        if neu.platte.is_some() {
+            self.brutto = false;
         }
         self.objekt = Some(id.into());
         self.messung = Some(neu);
@@ -306,7 +342,7 @@ impl Position {
             .is_some_and(|m| m.wert.is_none() || m.einheit != self.einheit)
         {
             w.offen
-                .push("Objekt fehlt oder Einheit passt nicht. Mengenbeleg prüfen.".into());
+                .push("Objekt, Geometrie oder Einheit offen. Mengenbeleg prüfen.".into());
             return w;
         }
         if self.konflikt {

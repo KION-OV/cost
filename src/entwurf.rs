@@ -36,7 +36,7 @@ fn pruefen(p: &Plan, s: &Stand) -> Result<(), String> {
     if s.notiz.len() > 60_000 || s.vorschlag.as_ref().is_some_and(|s| s.len() > 60_000) {
         return Err("Der Text umfasst mehr als 60.000 Bytes.".into());
     }
-    if s.markierung.as_ref().is_some_and(|k| p.index(k).is_none()) {
+    if s.markierung.as_ref().is_some_and(|k| !p.hat_objekt(k)) {
         return Err("Die Objektkennung fehlt im geladenen Modell.".into());
     }
     s.fach.validieren(p)?;

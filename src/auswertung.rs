@@ -78,6 +78,21 @@ pub fn zeigen(ui: &mut Ui, p: &Plan) -> Option<usize> {
                 });
         });
     ui.label(txt("Ein Geschoss öffnet den zugehörigen Grundriss."));
+    if !p.platten.teile.is_empty() || !p.platten.offen.is_empty() {
+        ui.collapsing("Geschossplatten, Fußbodenaufbau und Dach", |ui| {
+            for e in &p.platten.offen {
+                ui.colored_label(crate::design::WARNUNG, e);
+            }
+            for t in &p.platten.teile {
+                if ui
+                    .button(format!("{} · {}", p.ebenen[t.geschoss], t.text()))
+                    .clicked()
+                {
+                    ziel = Some(t.geschoss)
+                }
+            }
+        });
+    }
     ziel
 }
 #[cfg(test)]

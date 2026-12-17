@@ -237,7 +237,11 @@ impl Ansicht {
             .positionen
             .iter()
             .enumerate()
-            .filter(|(j, z)| *j != i && z.einheit == f.positionen[i].einheit)
+            .filter(|(j, z)| {
+                *j != i
+                    && crate::kalkulation::einheit(&z.einheit)
+                        == crate::kalkulation::einheit(&f.positionen[i].einheit)
+            })
             .filter_map(|(_, z)| z.objekt.clone())
             .collect();
         let z = &mut f.positionen[i];
@@ -352,6 +356,19 @@ impl Ansicht {
                 a.quelle.revision
             ));
         }
+        if let Some(m) = &z.messung {
+            if let Some(t) = &m.platte {
+                ui.label(format!(
+                    "{} · {} · {}",
+                    p.ebenen
+                        .get(t.geschoss)
+                        .map(String::as_str)
+                        .unwrap_or("offen"),
+                    m.bezug.revision,
+                    t.text()
+                ));
+            }
+        }
         ui.collapsing("Mengenbeleg und Quelle wählen",|ui|{
  ui.label(format!("{} · Zeile {} · {} {}",z.datei,z.zeile,z.b.menge,z.einheit));
  if ui.button("Menge aus Kostenblatt verwenden").clicked(){z.loesen()}
@@ -359,10 +376,27 @@ impl Ansicht {
  if p.bezug.beispiel{return}
  ui.add(TextEdit::singleline(&mut self.filter).hint_text("Kennung, Geschoss oder Objektart"));
  let q=self.filter.trim().to_lowercase();
+ if matches!(crate::kalkulation::einheit(&z.einheit),"m²"|"m³")&&(!p.platten.teile.is_empty()||!p.platten.offen.is_empty()){
+ ui.strong("Platten · Nettofläche oder Schichtvolumen");
+ ui.label("Die Treppenöffnung wird am oberen Austritt abgezogen. Auswahl ersetzt die aktuelle Mengenquelle in C.");
+ for e in &p.platten.offen{ui.colored_label(WARNUNG,e);}
+ ScrollArea::vertical().id_salt("plattenwahl").max_height(220.).auto_shrink([false,true]).show(ui,|ui|{
+ for t in &p.platten.teile{
+ let text=format!("{} · {}",p.ebenen[t.geschoss],t.text());
+ if !text.to_lowercase().contains(&q){continue}
+ ui.label(text);
+ let wert=t.mass(&z.einheit);
+ let doppelt=gebunden.contains(&t.id);
+ let titel=if doppelt{"Schon in derselben Einheit zugeordnet".into()}else if let Some(x)=wert{format!("{x:.3} {} für {} einsetzen",z.einheit,z.code)}else{"Menge offen".into()};
+ if ui.add_enabled(!doppelt&&wert.is_some(),Button::new(titel)).clicked(){z.objektmenge(p,&t.id,true);}
+ ui.separator();
+ }
+ });
+ }
  let passt=|v:&crate::plan::Bauteil|q.is_empty()||format!("{} {}",v.label(),p.ebenen[v.geschoss]).to_lowercase().contains(&q);
  if matches!(z.einheit.as_str(),"St"|"Stk"|"Stück"|"m"|"m²"|"m³"){
  ui.label("Einzelobjekt · Stück, Achslänge, Öffnungsfläche oder Bruttovolumen der Wand. Die Auswahl ersetzt die aktuelle Mengenquelle.");
- if let Some(m)=&z.messung{ui.label(format!("{} · {} · {} {}",m.id,m.bezug.revision,m.wert.as_deref().unwrap_or("offen"),m.einheit));if ui.button("Objektmenge einsetzen").clicked(){z.aktualisieren(p,true);}}
+ if let Some(m)=&z.messung{ui.label(format!("{} · {} · {} {}",m.id,m.bezug.revision,m.wert.as_deref().unwrap_or("offen"),m.einheit));if ui.add_enabled(m.wert.is_some(),Button::new("Objektmenge einsetzen")).clicked(){z.aktualisieren(p,true);}}
  ScrollArea::vertical().id_salt("einzelobjekte").max_height(122.).auto_shrink([false,true]).show(ui,|ui|{
  for v in p.teile.iter().filter(|v|!gebunden.contains(&v.token)&&passt(v)&&match z.einheit.as_str(){"m²"=>matches!(v.art.as_str(),"Fenster"|"Tür"),"m³"=>v.art=="Wand","m"=>matches!(v.art.as_str(),"Wand"|"Linie"|"Tür"|"Fenster"),_=>true}).collect::<Vec<_>>(){
  if ui.selectable_label(z.objekt.as_ref()==Some(&v.token),format!("{} · {}",v.label(),p.ebenen[v.geschoss])).clicked(){z.objektmenge(p,&v.token,true);}
@@ -371,7 +405,7 @@ impl Ansicht {
  }
  if z.einheit!="m²"{return}
  ui.label("Wandachse × Höhe. Netto zieht zugehörige rechteckige Fenster und Türen ab. Auswahl ersetzt die Menge in C.");
- if ui.checkbox(&mut z.brutto,"Brutto ohne Abzug übernehmen").changed(){z.aktualisieren(p,true);}
+ if !z.waende.is_empty()&&ui.checkbox(&mut z.brutto,"Brutto ohne Wandabzug übernehmen").changed(){z.aktualisieren(p,true);}
  let fehlend:Vec<_>=z.waende.iter().filter(|id|p.index(id).is_none()).cloned().collect();
  for id in fehlend{if ui.button(format!("Fehlende Wand {id} lösen")).clicked(){z.waende.remove(&id);if z.waende.is_empty(){z.regel=None;z.c.menge.clear();z.manuell=false;z.konflikt=false}else{z.aktualisieren(p,true);}}}
  if let Some(a)=&z.regel{

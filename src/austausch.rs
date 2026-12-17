@@ -396,6 +396,18 @@ pub fn bericht(p: &Plan, f: &Fach) -> Ergebnis<String> {
                 t.id()
             ))
         }
+        if let Some(m) = &z.messung {
+            if let Some(t) = &m.platte {
+                out.push_str(&format!(
+                    "<p>PLAN · {} · {} · {} · {} · Kontur {}</p>",
+                    html(&m.bezug.revision),
+                    html(&t.ebene),
+                    html(&t.slot),
+                    html(&t.text()),
+                    html(&t.kontur)
+                ));
+            }
+        }
         if let Some(a) = &z.regel {
             out.push_str(&format!(
                 "<p>Wände {} · {:.3} m² − {:.3} m² · {}</p>",

@@ -8,12 +8,14 @@ mod auswertung;
 mod design;
 mod entwurf;
 mod fach;
+mod gespraech;
 mod kalkulation;
 mod kosten_ui;
 mod kplan;
 mod lv;
 mod plan;
 mod planauftrag;
+mod platten;
 mod preise;
 mod profil;
 mod projekt;
@@ -77,7 +79,7 @@ fn main() -> Result<(), String> {
         }
         println!(
             "{}",
-            serde_json::json!({"module":profil::ID,"plan":quelle.bezug,"levels":quelle.ebenen.len(),"objects":quelle.teile.len(),
+            serde_json::json!({"module":profil::ID,"plan":quelle.bezug,"levels":quelle.ebenen.len(),"objects":quelle.teile.len(),"plates":quelle.platten.teile,"plateIssues":quelle.platten.offen,
             "summary":(!quelle.bezug.beispiel).then(||serde_json::json!({"columns":auswertung::SPALTEN,"levels":auswertung::gruppieren(&quelle)})),"hint":fach::pruefe(&quelle),"preview":d.positionen.first().map(|_|d.empfehlung(0))})
         );
         return Ok(());

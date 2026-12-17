@@ -270,7 +270,7 @@ impl App {
                     .and_then(|z| {
                         z.objekt
                             .clone()
-                            .filter(|id| self.plan.index(id).is_some())
+                            .filter(|id| self.plan.hat_objekt(id))
                             .or_else(|| z.waende.first().cloned())
                     });
         } else {
@@ -1000,6 +1000,9 @@ impl App {
                 textzeile(ui, "B", &fach::euro(w.b));
                 textzeile(ui, "C", &fach::euro(w.c));
             }
+        } else if let Some(t) = self.wahl.as_ref().and_then(|k| self.plan.platte(k)) {
+            ui.label(title(&t.art, 19.));
+            ui.label(txt(t.text()));
         } else if let Some(v) = self.auswahl() {
             ui.label(title(&v.art, 20.));
             ui.label(txt(&v.token));
@@ -1134,11 +1137,12 @@ impl App {
         }
         ui.label(txt("Die Berechnung oben folgt lokalen Regeln."));
         if kostenansicht {
-            if let Some((neu, grund)) =
+            if let Some((neu, grund, ziel)) =
                 self.ki
                     .zeigen(ui, &self.plan, &self.stand.fach, self.kosten.index)
             {
                 let alt = self.stand.clone();
+                self.kosten.index = ziel;
                 self.stand.fach = neu;
                 self.stand.fach.abgleich();
                 self.korrektur(&alt);
@@ -1200,6 +1204,9 @@ impl App {
         let alt = self.stand.clone();
         if let Some(id) = a.focus.first() {
             self.wahl = Some(id.clone());
+            if let Some(t) = self.plan.platte(id) {
+                self.plan.aktiv = t.geschoss;
+            }
             if let Some(v) = self.auswahl() {
                 self.plan.aktiv = v.geschoss
             }

@@ -106,3 +106,17 @@ Waehrung muss EUR sein und Netto den Wert ja haben. Firma, Herkunft, Vorgaenger 
 **In C einsetzen** verwendet den Angebotspreis. **Bestehenden Auftrag zuordnen** erfasst die tatsächlich beauftragte Menge und den Betrag mit Angebotsbeleg. Es wird keine Bestellung versendet. Mit Aufträgen gilt für C der höhere Wert aus Kalkulation und Ist plus Restbindung. Gibst du die weiteren noch zu vergebenden Kosten ausdrücklich an, ergibt sich C aus Ist plus Restbindung plus dieser Eingabe. Null bedeutet vollständig vergeben. Der Auftragseffekt ist C abzüglich Kalkulation. Die Summe aus B, Mengeneffekt, Preiseffekt und Auftragseffekt ergibt bei vollständigen Angaben C.
 
 **Bericht** schreibt einen druckbaren internen HTML-Entwurf mit Rechenweg, offenen Angaben, Angeboten, Aufträgen und Mengenänderungen. Behandle ihn und den vollständigen JSON-Export vertraulich. Astra kann über den konfigurierten lokalen Modellserver ein Angebot anhand seiner Nummer vorschlagen. Prüfe Anbieter und Beleg in der Vorschau. Die lokale Rechenprüfung erfolgt unabhängig vom Modell.
+
+## PLAN-Platten und Treppenöffnungen
+
+Im Modell zeigt **Geschossplatten, Fußbodenaufbau und Dach** die gelesenen Schichten. In der Kostenprognose eine Position mit m² oder m³ auswählen und **Mengenbeleg und Quelle wählen** öffnen. Nach Geschoss, Bauteil oder Kennung filtern. Die Auswahl ersetzt die Menge in C. Derselbe PLAN-Token ist pro Bezugseinheit nur einmal zuordenbar. Beton und Bodenaufbau haben eigene Kennungen. Prüfe, dass Flächen- und Volumenpositionen verschiedene Leistungen betreffen.
+
+COST ermittelt die Bruttofläche aus dem geschlossenen Polygon. Im oberen Geschoss wird die Aussparung der zugehörigen Treppe einschließlich seitlicher Zugabe abgezogen. Die Öffnung beginnt nach den überdeckten Auftritten und endet am Austritt. Der Abzug gilt für die Rohplatte und den darauf liegenden Fußbodenaufbau. Türen und Fenster ändern diese Fläche nicht. Für die Dachplatte gilt die eigene Kontur ohne Treppenausschnitt. Das Volumen ergibt sich aus der ungerundeten Nettofläche mal Schichtdicke. Das LV erhält die Menge mit drei Nachkommastellen.
+
+Die Höhe des fertigen Fußbodens bezieht sich auf das PLAN-Bezugsgeschoss mit Höhenversatz. Zwischen zwei Geschossen gelten die lichte Höhe unten und beide Schichtdicken oben. Die Unterkante der Dachplatte liegt eine lichte Höhe über dem obersten Fertigfußboden. Fehlende Höhen bleiben offen. Ungültige Konturen und ungeklärte Treppenöffnungen sperren die betroffene Nettofläche. Eine fehlende Dicke sperrt das Volumen.
+
+Die Zuordnung folgt dem dauerhaften PLAN-Token aus dem Projektkopf. Ohne eindeutige Zuordnung bleibt sie offen. Bestehende LV-Mengen aus anderen Quellen bleiben erhalten. Bei einer geänderten PLAN-Menge mit manueller Korrektur erscheint der Vergleich. Die aktuelle Zuordnung, Quelle und Geometrie stehen im Mengenbeleg und im internen Bericht. Der JSON-Export enthält zusätzlich die Konturprüfsumme und die Eckpunkte der Treppenöffnung.
+
+## Mit Astra sprechen
+
+Unter **Gespräch mit Astra** den lokalen Offline-Betrieb bestätigen und das Anliegen in eigenen Worten eingeben. **Astra fragen** ordnet die Leistung zu und zeigt die Vorschau. Antworten auf Rückfragen und Korrekturen gehören in dasselbe Feld. Die [Anleitung](docs/Anbindung.md) beschreibt den begrenzten Gesprächskontext und die unterstützten Änderungen.

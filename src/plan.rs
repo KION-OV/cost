@@ -13,7 +13,7 @@ pub struct Bezug {
     pub digest: String,
     pub beispiel: bool,
 }
-#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq)]
 pub struct Pt {
     pub x: f64,
     pub y: f64,
@@ -45,9 +45,12 @@ pub struct Plan {
     pub teile: Vec<Bauteil>,
     pub ebenen: Vec<String>,
     pub aktiv: usize,
+    pub platten: crate::platten::Bestand,
 }
 #[derive(Deserialize)]
 struct Header {
+    #[serde(default)]
+    other: Vec<crate::platten::Eintrag>,
     book: Book,
     levels: Vec<Vec<u32>>,
 }
@@ -65,12 +68,16 @@ struct Meta {
 }
 #[derive(Deserialize)]
 struct Haus {
+    #[serde(flatten)]
+    daten: crate::platten::Hausdaten,
     active: usize,
     #[serde(default)]
     datum: Datum,
 }
 #[derive(Deserialize, Default)]
 struct Datum {
+    #[serde(default)]
+    offset: f64,
     #[serde(default)]
     ground: usize,
     #[serde(default)]
@@ -125,6 +132,7 @@ impl Plan {
             teile: vec![],
             ebenen: vec!["Ohne Modell".into()],
             aktiv: 0,
+            platten: Default::default(),
         }
     }
     pub fn eigen(&self) -> bool {
@@ -188,6 +196,7 @@ impl Plan {
             teile,
             ebenen: vec!["EG".into(), "1. OG".into()],
             aktiv: 0,
+            platten: Default::default(),
         }
     }
     pub fn oeffnen(path: &Path, stop: &AtomicBool) -> Result<Self, String> {
@@ -198,6 +207,18 @@ impl Plan {
         if !(1..=512).contains(&n) || h.book.meta.uid.trim().is_empty() {
             return Err("Projekt- oder Geschosskennung fehlt.".into());
         }
+        let platten = if let Some(b) = &h.book.house {
+            crate::platten::lesen(
+                &b.daten,
+                &h.other,
+                n,
+                b.datum.ground,
+                b.datum.offset,
+                bild.rows.keys().cloned().collect(),
+            )?
+        } else {
+            Default::default()
+        };
         let (aktiv, datum) = h
             .book
             .house
@@ -285,6 +306,7 @@ impl Plan {
             },
             ebenen,
             aktiv,
+            platten,
             teile,
         })
     }
@@ -329,6 +351,12 @@ impl Plan {
     }
     pub fn anzahl(&self, typ: &str) -> usize {
         self.teile.iter().filter(|v| v.art == typ).count()
+    }
+    pub fn platte(&self, id: &str) -> Option<&crate::platten::Platte> {
+        self.platten.teile.iter().find(|t| t.id == id)
+    }
+    pub fn hat_objekt(&self, id: &str) -> bool {
+        self.index(id).is_some() || self.platte(id).is_some()
     }
     pub fn index(&self, token: &str) -> Option<usize> {
         self.teile.iter().position(|v| v.token == token)
