@@ -6,6 +6,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 pub type Ergebnis<T> = Result<T, String>;
+#[cfg(test)]
 pub const MUSTER: &str = include_str!("../beispiele/kosten.csv");
 pub const KOPF: [&str; 12] = [
     "Code",
@@ -46,8 +47,17 @@ pub struct Aufmass {
     pub abzug: f64,
     pub netto: Option<String>,
 }
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)]
+#[serde(default)]
 pub struct Position {
+    pub messung: Option<Messung>,
+    pub phase: String,
+    pub brutto: bool,
+    pub mengenbeleg: String,
+    pub preisfix: bool,
+    pub angebot: Option<crate::projekt::Angebot>,
+    pub posten: Vec<crate::projekt::Posten>,
+    pub import_hash: String,
     pub datei: String,
     pub zeile: usize,
     pub code: String,
@@ -68,6 +78,8 @@ pub struct Position {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)]
 #[serde(deny_unknown_fields)]
 pub struct Fach {
+    #[serde(default)]
+    pub buch: crate::projekt::Buch,
     pub positionen: Vec<Position>,
     pub stichtag: String,
     pub basis: Option<Bezug>,
@@ -92,7 +104,7 @@ pub fn euro(x: Option<i64>) -> String {
         )
     })
 }
-fn dezimal(s: &str, n: usize) -> Option<i64> {
+pub fn dezimal(s: &str, n: usize) -> Option<i64> {
     let s = s.trim();
     let (a, b) = s.split_once([',', '.']).unwrap_or((s, ""));
     if a.is_empty() || b.len() > n || !a.bytes().chain(b.bytes()).all(|v| v.is_ascii_digit()) {
@@ -103,7 +115,7 @@ fn dezimal(s: &str, n: usize) -> Option<i64> {
         .ok()
         .filter(|v| *v <= 10_000_000_000)
 }
-fn datum(s: &str) -> bool {
+pub fn datum(s: &str) -> bool {
     if !s.is_ascii() || s.len() != 10 || &s[4..5] != "-" || &s[7..8] != "-" {
         return false;
     }
@@ -124,9 +136,102 @@ fn betrag(q: i64, r: i64) -> Option<i64> {
     let n = (q as i128 * r as i128 + 500) / 1000;
     (n <= 1_000_000_000_000).then_some(n as i64)
 }
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Messung {
+    pub bezug: Bezug,
+    pub id: String,
+    pub art: String,
+    pub geschoss: usize,
+    pub einheit: String,
+    pub wert: Option<String>,
+}
+impl Messung {
+    fn lesen(p: &Plan, id: &str, einheit: &str) -> Self {
+        let mut m = Self {
+            bezug: p.bezug.clone(),
+            id: id.into(),
+            art: String::new(),
+            geschoss: 0,
+            einheit: einheit.into(),
+            wert: None,
+        };
+        if let Some(i) = p.index(id) {
+            let v = &p.teile[i];
+            m.art = v.art.clone();
+            m.geschoss = v.geschoss;
+            let x = match einheit {
+                "Stk" | "St" | "Stück" => 1.,
+                "m" if matches!(v.art.as_str(), "Wand" | "Linie" | "Fenster" | "Tür") => {
+                    v.laenge()
+                }
+                "m²" if matches!(v.art.as_str(), "Fenster" | "Tür") && v.hoehe > 0. => {
+                    v.laenge() * v.hoehe
+                }
+                "m³" if v.art == "Wand" && v.hoehe > 0. && v.dicke > 0. => {
+                    v.laenge() * v.hoehe * v.dicke
+                }
+                _ => 0.,
+            };
+            if x > 0. {
+                m.wert = Some(format!("{x:.3}"))
+            }
+        }
+        m
+    }
+}
+impl Position {
+    pub fn objektmenge(&mut self, p: &Plan, id: &str, wahl: bool) -> bool {
+        let mut neu = Messung::lesen(p, id, &self.einheit);
+        if !wahl {
+            if let Some(alt) = &self.messung {
+                neu.bezug = alt.bezug.clone();
+                if *alt == neu {
+                    return false;
+                }
+                neu.bezug = p.bezug.clone();
+            }
+        }
+        if self.manuell && !wahl {
+            self.konflikt = true
+        } else {
+            self.manuell = false;
+            self.konflikt = false;
+            self.mengenbeleg.clear();
+            self.c.menge = neu.wert.clone().unwrap_or_default()
+        }
+        self.objekt = Some(id.into());
+        self.messung = Some(neu);
+        self.regel = None;
+        self.waende.clear();
+        true
+    }
+    pub fn loesen(&mut self) {
+        self.objekt = None;
+        self.messung = None;
+        self.waende.clear();
+        self.regel = None;
+        self.manuell = false;
+        self.konflikt = false;
+        self.mengenbeleg.clear();
+        self.c.menge = self.b.menge.clone();
+    }
+}
 impl Position {
     pub fn werte(&self, tag: &str) -> Werte {
         let mut w = Werte::default();
+        if self.name.trim().is_empty()
+            || self.gewerk.trim().is_empty()
+            || self.code.trim().is_empty()
+        {
+            w.offen.push("Positionsdaten fehlen".into())
+        }
+        if self.angebot.is_some() {
+            w.offen.push("Neues Blatt prüfen".into())
+        }
+        if let Err(e) = self.bindung() {
+            w.offen.push(e)
+        }
+
         if self.waehrung != "EUR" {
             w.offen.push("Währung muss EUR sein".into());
             return w;
@@ -152,6 +257,15 @@ impl Position {
         if w.b.is_none() {
             w.offen
                 .push("Menge oder Preis in B offen oder zu groß".into())
+        }
+        if self
+            .messung
+            .as_ref()
+            .is_some_and(|m| m.wert.is_none() || m.einheit != self.einheit)
+        {
+            w.offen
+                .push("Objekt fehlt oder Einheit passt nicht. Mengenbeleg prüfen.".into());
+            return w;
         }
         if self.konflikt {
             w.offen.push("PLAN und Korrektur vergleichen".into());
@@ -189,12 +303,18 @@ impl Position {
         w
     }
     pub fn aktualisieren(&mut self, p: &Plan, wahl: bool) -> bool {
+        if self.messung.is_some() {
+            if let Some(id) = self.objekt.clone() {
+                return self.objektmenge(p, &id, wahl);
+            }
+        }
         if self.waende.is_empty() {
             return false;
         }
         let mut teile = Vec::new();
         for v in &p.teile {
             let abzug = matches!(v.art.as_str(), "Tür" | "Fenster")
+                && !self.brutto
                 && v.bezug.as_ref().is_some_and(|id| self.waende.contains(id));
             if abzug || (v.art == "Wand" && self.waende.contains(&v.token)) {
                 teile.push(Mass {
@@ -238,7 +358,12 @@ impl Position {
         } else {
             self.manuell = false;
             self.konflikt = false;
-            self.c.menge = netto.clone().unwrap_or_default()
+            self.c.menge = if self.brutto && ok {
+                format!("{brutto:.3}")
+            } else {
+                netto.clone().unwrap_or_default()
+            };
+            self.mengenbeleg.clear()
         }
         self.regel = Some(Aufmass {
             quelle: p.bezug.clone(),
@@ -251,9 +376,17 @@ impl Position {
     }
     pub fn quelle(&self) -> String {
         if self.manuell {
-            "Manuelle Korrektur".into()
+            if self.mengenbeleg.is_empty() {
+                "Manuelle Korrektur".into()
+            } else {
+                self.mengenbeleg.clone()
+            }
         } else if let Some(a) = &self.regel {
-            format!("PLAN · {} · Netto v1", a.quelle.revision)
+            format!(
+                "PLAN · {} · {} v1",
+                a.quelle.revision,
+                if self.brutto { "Brutto" } else { "Netto" }
+            )
         } else if let Some(id) = &self.objekt {
             format!("PLAN · {id}")
         } else {
@@ -262,122 +395,65 @@ impl Position {
     }
 }
 impl Fach {
-    pub fn neu(p: &Plan) -> Self {
-        let mut f = Self::default();
-        if p.bezug.beispiel {
-            f.import("kosten.csv", MUSTER, p).unwrap();
-            f.stichtag = "2026-12-17".into();
+    pub fn neu(_p: &Plan) -> Self {
+        #[cfg(test)]
+        if _p.bezug.beispiel {
+            let mut f = Self::default();
+            f.import("kosten.csv", MUSTER, _p).unwrap();
             let d: serde_json::Value = serde_json::from_str(crate::plan::BEISPIEL).unwrap();
+            let a =
+                crate::transfer::Auftrag::lesen(include_str!("../beispiele/uebergabe.json"), _p)
+                    .unwrap();
             let obj = d["base"]["objects"]
                 .as_array()
                 .unwrap()
                 .iter()
-                .find(|o| o["id"] == "HF-03")
+                .find(|o| o["id"] == a.focus[0])
                 .unwrap();
             let z = &mut f.positionen[2];
-            z.objekt = Some("HF-03".into());
+            z.objekt = Some(a.focus[0].clone());
             z.c.menge = obj["areaM2"].to_string();
-            f.auftrag = Some(
-                crate::transfer::Auftrag::lesen(include_str!("../beispiele/uebergabe.json"), p)
-                    .unwrap(),
-            );
+            f.stichtag = z.b.bis.clone();
+            f.auftrag = Some(a);
+            return f;
         }
-        f
+        Self::default()
     }
+    #[cfg(test)]
     pub fn import(&mut self, datei: &str, text: &str, p: &Plan) -> Ergebnis<()> {
-        if text.contains('"') {
-            return Err("Bitte ohne CSV-Anführungszeichen exportieren.".into());
-        }
-        let mut lines = text.trim_start_matches('\u{feff}').lines();
-        let h: Vec<_> = lines
-            .next()
-            .unwrap_or("")
-            .split(';')
-            .map(str::trim)
-            .collect();
-        let mut map = Vec::new();
-        for k in KOPF {
-            if h.iter().filter(|v| **v == k).count() != 1 {
-                return Err(format!("Spalte {k} fehlt oder ist doppelt."));
-            }
-            map.push(h.iter().position(|v| *v == k).unwrap())
-        }
-        let mut rows = Vec::new();
-        let mut ids = BTreeSet::new();
-        for (i, line) in lines.enumerate() {
-            if line.trim().is_empty() {
-                continue;
-            }
-            let v: Vec<_> = line.split(';').map(str::trim).collect();
-            if v.len() != h.len() {
-                return Err(format!("Spaltenzahl in Zeile {} prüfen.", i + 2));
-            }
-            let s = |i: usize| v[map[i]].to_owned();
-            if (0..3).any(|j| s(j).is_empty()) || !ids.insert(s(0)) {
-                return Err(format!(
-                    "Kennung doppelt oder Angaben fehlen in Zeile {}.",
-                    i + 2
-                ));
-            }
-            let b = Ansatz {
-                menge: s(4),
-                preis: s(5),
-                stand: s(9),
-                bis: s(10),
-                beleg: s(11),
-            };
-            rows.push(Position {
-                datei: datei.into(),
-                zeile: i + 2,
-                code: s(0),
-                gewerk: s(1),
-                name: s(2),
-                budget: s(3),
-                einheit: s(6),
-                preiseinheit: s(7),
-                waehrung: s(8),
-                b: b.clone(),
-                c: b,
-                waende: BTreeSet::new(),
-                regel: None,
-                manuell: false,
-                konflikt: false,
-                objekt: None,
-            });
-        }
-        if rows.is_empty() || rows.len() > 1000 {
-            return Err("Erwartet werden 1 bis 1.000 Positionen.".into());
-        }
-        if !p.bezug.beispiel && rows.iter().any(|z| z.b.beleg.starts_with("Beispiel ")) {
-            return Err("Das Beispielblatt gehört ausschließlich zum Teststand.".into());
-        }
-        if !self.positionen.is_empty() {
-            let mut original = self.positionen.clone();
-            for z in &mut original {
-                z.datei = datei.into();
-                z.c = z.b.clone();
-                z.regel = None;
-                z.waende.clear();
-                z.manuell = false;
-                z.konflikt = false;
-                z.objekt = None
-            }
-            if original == rows {
-                return Ok(());
-            }
-            return Err("Budget und B sind bereits festgelegt. Für eine andere Basis das Projekt neu öffnen.".into());
-        }
-        self.positionen = rows;
-        self.basis = Some(p.bezug.clone());
-        Ok(())
+        crate::lv::Blatt::lesen(datei.into(), text)?.einlesen(self, p)
     }
     pub fn revision(&mut self, p: &Plan) -> usize {
         self.uebernommen = false;
         self.auftrag = None;
-        self.positionen
-            .iter_mut()
-            .map(|z| usize::from(z.aktualisieren(p, false)))
-            .sum()
+        self.buch.geprueft = None;
+        if self
+            .basis
+            .as_ref()
+            .is_some_and(|b| b.revision == "Kostenprojekt")
+        {
+            self.basis = Some(p.bezug.clone())
+        }
+        let mut count = 0;
+        for z in &mut self.positionen {
+            let alt = z.c.menge.clone();
+            if z.aktualisieren(p, false) {
+                count += 1;
+                self.buch.protokoll.push(format!(
+                    "{} · {} → {} {} · {}",
+                    z.code,
+                    alt,
+                    z.c.menge,
+                    z.einheit,
+                    if z.konflikt {
+                        "Konflikt"
+                    } else {
+                        "neu berechnet"
+                    }
+                ));
+            }
+        }
+        count
     }
     pub fn summe(&self) -> Werte {
         let mut s = Werte::default();
@@ -425,6 +501,9 @@ impl Fach {
     }
 }
 pub fn pruefe(p: &Plan) -> String {
+    if p.eigen() {
+        return "Ein LV importieren oder eine Position anlegen. Ein Modell kann später angebunden werden.".into();
+    }
     format!("{} Wände. Für eine Nettofläche in der Kostenprognose die Fassadenwände auswählen. Zugehörige Türen und Fenster werden abgezogen.",p.anzahl("Wand"))
 }
 

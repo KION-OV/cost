@@ -6,7 +6,9 @@ use std::collections::BTreeMap;
 pub struct Ansicht {
     pub index: usize,
     pub verlauf: bool,
-    pub import: Option<(String, String)>,
+    pub import: Option<crate::lv::Blatt>,
+    pub editor: crate::projekt::Editor,
+    pub filter: String,
 }
 fn feld(ui: &mut Ui, name: &str, s: &mut String) -> bool {
     ui.label(name);
@@ -23,40 +25,21 @@ impl Ansicht {
             index: f
                 .positionen
                 .iter()
-                .position(|z| z.code == "03.02")
+                .position(|z| z.objekt.is_some() || z.b != z.c)
                 .unwrap_or(0),
             ..Default::default()
         }
     }
     pub fn zeigen(&mut self, ui: &mut Ui, f: &mut Fach, p: &Plan) -> Ergebnis<()> {
-        if let Some((datei, text)) = &self.import {
-            band(ui, &format!("Kostenblatt prüfen · {datei}"));
-            let mut probe = f.clone();
-            probe.import(datei, text, p)?;
-            ui.label("Die Spalten werden nach Namen zugeordnet. Budget und Prognose B bleiben nach dem Import fest.");
-            ui.label(KOPF.join(" · "));
-            ui.label(format!(
-                "{} Positionen · {}",
-                probe.positionen.len(),
-                text.lines().nth(1).unwrap_or("")
-            ));
-            let mut fertig = false;
-            ui.horizontal_wrapped(|ui| {
-                if ui.button("Zuordnung bestätigen").clicked() {
-                    *f = probe;
-                    fertig = true
-                }
-                if ui.button("Abbrechen").clicked() {
-                    fertig = true
-                }
-            });
-            if fertig {
-                *self = Self::neu(f)
+        if let Some(blatt) = &mut self.import {
+            if blatt.zeigen(ui, f, p) {
+                self.import = None
             }
-            ui.separator();
+            return Ok(());
         }
+        self.editor.kopf(ui, f, p, &mut self.index);
         if f.positionen.is_empty() {
-            ui.label("Importiere ein Kostenblatt mit Budget und Prognose B. Die Spalten dürfen in beliebiger Reihenfolge stehen.");
+            ui.label("Lege eine Position an oder importiere ein LV. Fehlende Angaben kannst du direkt an der Position ergänzen.");
             ui.label(KOPF.join(" · "));
             ui.label(pruefe(p));
             return Ok(());
@@ -197,12 +180,23 @@ impl Ansicht {
                     });
             });
         let i = self.index;
+        if self.editor.position(ui, f, i) {
+            self.index = i.saturating_sub(1);
+            return Ok(());
+        }
         let belegt: std::collections::BTreeSet<_> = f
             .positionen
             .iter()
             .enumerate()
             .filter(|(j, _)| *j != i)
             .flat_map(|(_, z)| z.waende.iter().cloned())
+            .collect();
+        let gebunden: std::collections::BTreeSet<_> = f
+            .positionen
+            .iter()
+            .enumerate()
+            .filter(|(j, z)| *j != i && z.einheit == f.positionen[i].einheit)
+            .filter_map(|(_, z)| z.objekt.clone())
             .collect();
         let z = &mut f.positionen[i];
         let w = z.werte(&f.stichtag);
@@ -230,34 +224,48 @@ impl Ansicht {
         }
         Grid::new(("ansatz", i)).show(ui, |ui| {
             if feld(ui, &format!("Menge C ({})", z.einheit), &mut z.c.menge) {
-                z.manuell = true
+                z.manuell = true;
+                z.mengenbeleg.clear()
             }
-            feld(
-                ui,
-                &format!("Preis C ({}/{})", z.waehrung, z.preiseinheit),
-                &mut z.c.preis,
-            );
+            if z.manuell {
+                feld(ui, "Mengenbeleg", &mut z.mengenbeleg);
+            }
+            if !z.preisfix
+                && feld(
+                    ui,
+                    &format!("Preis C ({}/{})", z.waehrung, z.preiseinheit),
+                    &mut z.c.preis,
+                )
+            {
+                z.c.beleg.clear()
+            } else if z.preisfix {
+                ui.label("Preis fixiert");
+                ui.label(&z.c.preis);
+                ui.end_row();
+            }
         });
-        ui.collapsing(
-            format!("Preisbeleg · {} · {} bis {}", z.c.beleg, z.c.stand, z.c.bis),
-            |ui| {
-                Grid::new(("beleg", i)).show(ui, |ui| {
-                    feld(ui, "Beleg", &mut z.c.beleg);
-                    feld(ui, "Preisstand", &mut z.c.stand);
-                    feld(ui, "Gültig bis", &mut z.c.bis);
-                });
-                ui.label(format!(
-                    "B · {} · {} bis {} · {} Zeile {}",
-                    z.b.beleg, z.b.stand, z.b.bis, z.datei, z.zeile
-                ));
-                if ui.button("Preis aus B einsetzen").clicked() {
-                    z.c = Ansatz {
-                        menge: z.c.menge.clone(),
-                        ..z.b.clone()
-                    }
+        CollapsingHeader::new(format!(
+            "Preisbeleg · {} · {} bis {}",
+            z.c.beleg, z.c.stand, z.c.bis
+        ))
+        .id_salt(("preisbeleg", i))
+        .show(ui, |ui| {
+            Grid::new(("beleg", i)).show(ui, |ui| {
+                feld(ui, "Beleg", &mut z.c.beleg);
+                feld(ui, "Preisstand", &mut z.c.stand);
+                feld(ui, "Gültig bis", &mut z.c.bis);
+            });
+            ui.label(format!(
+                "B · {} · {} bis {} · {} Zeile {}",
+                z.b.beleg, z.b.stand, z.b.bis, z.datei, z.zeile
+            ));
+            if !z.preisfix && ui.button("Preis aus B einsetzen").clicked() {
+                z.c = Ansatz {
+                    menge: z.c.menge.clone(),
+                    ..z.b.clone()
                 }
-            },
-        );
+            }
+        });
         if z.konflikt {
             ui.label(format!(
                 "Korrektur {} · PLAN {}",
@@ -265,6 +273,7 @@ impl Ansicht {
                 z.regel
                     .as_ref()
                     .and_then(|a| a.netto.as_deref())
+                    .or_else(|| z.messung.as_ref().and_then(|m| m.wert.as_deref()))
                     .unwrap_or("offen")
             ));
             if ui.button("Korrektur behalten").clicked() {
@@ -282,18 +291,34 @@ impl Ansicht {
         }
         ui.collapsing("Mengenbeleg und Quelle wählen",|ui|{
  ui.label(format!("{} · Zeile {} · {} {}",z.datei,z.zeile,z.b.menge,z.einheit));
- if ui.button("Menge aus Kostenblatt verwenden").clicked(){z.c.menge=z.b.menge.clone();z.waende.clear();z.regel=None;z.manuell=false;z.konflikt=false;z.objekt=None}
- if p.bezug.beispiel&&z.code=="03.02"&&ui.button("HF-03 aus P27 verwenden").clicked(){let orig=Fach::neu(p);z.c.menge=orig.positionen[2].c.menge.clone();z.objekt=Some("HF-03".into());z.manuell=false}
- if z.einheit!="m²"||p.bezug.beispiel{return}
- ui.label("Netto v1 · Wandachse × Höhe abzüglich aller zugehörigen rechteckigen Fenster und Türen. Auswahl ersetzt die Menge in C.");
+ if ui.button("Menge aus Kostenblatt verwenden").clicked(){z.loesen()}
+ if p.eigen(){ui.label("Über Modell anbinden lässt sich ein PLAN-Stand ergänzen.");return}
+ if p.bezug.beispiel{return}
+ ui.add(TextEdit::singleline(&mut self.filter).hint_text("Kennung, Geschoss oder Objektart"));
+ let q=self.filter.trim().to_lowercase();
+ let passt=|v:&crate::plan::Bauteil|q.is_empty()||format!("{} {}",v.label(),p.ebenen[v.geschoss]).to_lowercase().contains(&q);
+ if matches!(z.einheit.as_str(),"St"|"Stk"|"Stück"|"m"|"m²"|"m³"){
+ ui.label("Einzelobjekt · Stück, Achslänge, Öffnungsfläche oder Bruttovolumen der Wand. Die Auswahl ersetzt die aktuelle Mengenquelle.");
+ if let Some(m)=&z.messung{ui.label(format!("{} · {} · {} {}",m.id,m.bezug.revision,m.wert.as_deref().unwrap_or("offen"),m.einheit));if ui.button("Objektmenge einsetzen").clicked(){z.aktualisieren(p,true);}}
+ ScrollArea::vertical().id_salt("einzelobjekte").max_height(122.).auto_shrink([false,true]).show(ui,|ui|{
+ for v in p.teile.iter().filter(|v|!gebunden.contains(&v.token)&&passt(v)&&match z.einheit.as_str(){"m²"=>matches!(v.art.as_str(),"Fenster"|"Tür"),"m³"=>v.art=="Wand","m"=>matches!(v.art.as_str(),"Wand"|"Linie"|"Tür"|"Fenster"),_=>true}).collect::<Vec<_>>(){
+ if ui.selectable_label(z.objekt.as_ref()==Some(&v.token),format!("{} · {}",v.label(),p.ebenen[v.geschoss])).clicked(){z.objektmenge(p,&v.token,true);}
+ }
+ });
+ }
+ if z.einheit!="m²"{return}
+ ui.label("Wandachse × Höhe. Netto zieht zugehörige rechteckige Fenster und Türen ab. Auswahl ersetzt die Menge in C.");
+ if ui.checkbox(&mut z.brutto,"Brutto ohne Abzug übernehmen").changed(){z.aktualisieren(p,true);}
+ let fehlend:Vec<_>=z.waende.iter().filter(|id|p.index(id).is_none()).cloned().collect();
+ for id in fehlend{if ui.button(format!("Fehlende Wand {id} lösen")).clicked(){z.waende.remove(&id);if z.waende.is_empty(){z.regel=None;z.c.menge.clear();z.manuell=false;z.konflikt=false}else{z.aktualisieren(p,true);}}}
  if let Some(a)=&z.regel{
- for m in &a.teile{ui.label(format!("{} {} · {} · {:.3} × {:.3} m",if m.abzug{"−"}else{"+"},m.id,p.ebenen[m.geschoss],m.breite,m.hoehe));}
+ for m in &a.teile{ui.label(format!("{} {} · {} · {:.3} × {:.3} m",if m.abzug{"−"}else{"+"},m.id,p.ebenen.get(m.geschoss).map(String::as_str).unwrap_or("offen"),m.breite,m.hoehe));}
  }
  if !z.waende.is_empty()&&ui.button("PLAN-Menge übernehmen").clicked(){z.aktualisieren(p,true);}
- for v in p.teile.iter().filter(|v|v.art=="Wand"){
+ for v in p.teile.iter().filter(|v|v.art=="Wand"&&passt(v)){
  let mut on=z.waende.contains(&v.token);
  if ui.add_enabled(!belegt.contains(&v.token),Checkbox::new(&mut on,format!("{} · {} · {:.3} × {:.3} m",p.ebenen[v.geschoss],v.token,v.laenge(),v.hoehe))).changed(){
- if on{z.waende.insert(v.token.clone());}else{z.waende.remove(&v.token);}
+ if on{z.objekt=None;z.messung=None;z.waende.insert(v.token.clone());}else{z.waende.remove(&v.token);}
  if z.waende.is_empty(){z.regel=None;z.c.menge.clear();z.manuell=false;z.konflikt=false}else{z.aktualisieren(p,true);}
  }
  }

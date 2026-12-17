@@ -10,7 +10,7 @@ use std::{
     io::{Read, Write},
     path::Path,
 };
-const LIMIT: u64 = 8 * 1024 * 1024;
+const LIMIT: u64 = 32 * 1024 * 1024;
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)]
 #[serde(deny_unknown_fields)]
 pub struct Stand {
@@ -22,12 +22,17 @@ pub struct Stand {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Datei {
+    #[serde(default)]
+    lokal: Option<String>,
     format: String,
     modul: String,
     quelle: Bezug,
     entwurf: Stand,
 }
 fn pruefen(p: &Plan, s: &Stand) -> Result<(), String> {
+    if p.bezug.projekt_id.trim().is_empty() {
+        return Err("Zuerst ein Kostenprojekt anlegen.".into());
+    }
     if s.notiz.len() > 60_000 || s.vorschlag.as_ref().is_some_and(|s| s.len() > 60_000) {
         return Err("Der Text umfasst mehr als 60.000 Bytes.".into());
     }
@@ -38,6 +43,16 @@ fn pruefen(p: &Plan, s: &Stand) -> Result<(), String> {
     Ok(())
 }
 pub fn lesen(path: &Path, p: &Plan) -> Result<Stand, String> {
+    let (neu, s) = laden(path, p)?;
+    if neu.is_some_and(|n| n.bezug != p.bezug) {
+        return Err("Projekt weicht ab.".into());
+    }
+    Ok(s)
+}
+pub fn laden(path: &Path, p: &Plan) -> Result<(Option<Plan>, Stand), String> {
+    oeffnen(path, p, false)
+}
+pub fn oeffnen(path: &Path, p: &Plan, weiter: bool) -> Result<(Option<Plan>, Stand), String> {
     let f = fs::File::open(path).map_err(|e| e.to_string())?;
     if !f.metadata().map_err(|e| e.to_string())?.is_file() {
         return Err("Bitte eine reguläre Datei wählen.".into());
@@ -47,20 +62,39 @@ pub fn lesen(path: &Path, p: &Plan) -> Result<Stand, String> {
         .read_to_end(&mut b)
         .map_err(|e| e.to_string())?;
     if b.len() as u64 > LIMIT {
-        return Err("Der Fachentwurf ist größer als 8 MiB.".into());
+        return Err("Der Fachentwurf ist größer als 32 MiB.".into());
     }
-    let data: Datei = serde_json::from_slice(&b)
+    let mut data: Datei = serde_json::from_slice(&b)
         .map_err(|_| format!("Kein gültiger {}-Entwurf.", profil::NAME))?;
     if data.format != "kionov.fach/1" || data.modul != profil::ID {
         return Err("Der Entwurf gehört zu einer anderen Anwendung oder Formatversion.".into());
     }
+    if weiter {
+        if data.lokal.is_some() || !p.enthaelt(&data.quelle) {
+            return Err(
+                "Dieser Entwurf gehört nicht zu einem Vorgänger des geöffneten Modells.".into(),
+            );
+        }
+        let n = data.entwurf.fach.revision(p);
+        data.entwurf.markierung = None;
+        data.entwurf.vorschlag = None;
+        data.entwurf.fach.buch.protokoll.push(format!(
+            "{} → {} · {} Mengen neu",
+            data.quelle.revision, p.bezug.revision, n
+        ));
+        data.quelle = p.bezug.clone();
+    }
+    let neu = data
+        .lokal
+        .map(|name| Plan::lokal(name, data.quelle.projekt_id.clone()));
+    let p = neu.as_ref().unwrap_or(p);
     if p.bezug != data.quelle {
         return Err(
             "Projekt oder Revision weichen ab. Öffne zuerst den zugehörigen PLAN-Stand.".into(),
         );
     }
     pruefen(p, &data.entwurf)?;
-    Ok(data.entwurf)
+    Ok((neu, data.entwurf))
 }
 pub fn speichern(path: &Path, p: &Plan, s: &Stand) -> Result<(), String> {
     if !path
@@ -71,6 +105,7 @@ pub fn speichern(path: &Path, p: &Plan, s: &Stand) -> Result<(), String> {
     }
     pruefen(p, s)?;
     let data = Datei {
+        lokal: p.eigen().then(|| p.name.clone()),
         format: "kionov.fach/1".into(),
         modul: profil::ID.into(),
         quelle: p.bezug.clone(),

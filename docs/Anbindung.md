@@ -8,41 +8,20 @@ Je Ebene zeigt die Fachansicht „Mengengerüst je Geschoss“. Grundlage sind d
 
 Der Arbeitsentwurf im Format `kionov.fach/1` enthält Modul, Projekt, Revision, Prüfwert und Bearbeitungszustand. Ein anderer Quellstand wird beim Laden abgewiesen. Speichern verwendet einen neuen Namen und prüft das Ergebnis durch Wiederlesen. Die Quelle bleibt unverändert. Zwischenstände sind lokal. Eine Serververbindung ist nicht erforderlich.
 
-Die Kostenprognose verwendet eine eigene Nettoflächenregel für ausgewählte Wände. Im synthetischen P27 liefert HF-03 die Menge direkt. F-21 hat dort keine bestätigte Zuordnung zu HF-03. Ein zusätzlicher Abzug wäre unbelegt.
+## Auftrag aus PLAN
 
-## Lokale Übergabe
+1. Erteile im gleichen Betriebssystemkonto in PLAN unter **Baustelle → Fachmodule** einen Auftrag für COST. Öffne genau die gespeicherte .kplan in COST. Die Datei bleibt schreibgeschützt.
+2. Wähle **Kostenprognose → PLAN-Auftrag verknüpfen**. Alternativ kann eine passende Auftragsdatei geladen werden. Die aktive Berechtigung im persönlichen Register ist für beide Wege erforderlich. COST gleicht Projekt, Modell, Revision, Snapshot, Vorgangskennung und Fokus ab. Ein leerer Fokus ist für quantities zulässig.
+3. Ergänze oder importiere das LV und wähle die Mengenbelege. Der Fokus dient der Auswahl. Die Prognose bezieht alle Positionen ein. Prüfe die offenen Angaben und übernimm die Vorschau. Ein persönlicher Prüfvermerk dokumentiert die lokale Prüfung.
+4. Über **Rückgabe** entsteht eine neue JSON-Datei im [gemeinsamen Format](Koordination.md). COST liest vor der Ausgabe das Modell erneut und vergleicht den aktiven Auftrag mit dem gebundenen Auftrag. Das Ergebnis cost.variance enthält Mengenquellen, Objektbezüge, Phasen, Preise und Abweichungen. Die interne Vergabeliste, Auftragnehmer, eigene Notizen und frühere Kostenstände bleiben im Kostenprojekt. Keine automatische Zustellung, Freigabe oder Veröffentlichung.
+5. Bei Rückzug bleibt das lokale Projekt bearbeitbar. Löse die Verknüpfung oder wähle einen neuen Auftrag. Für eine geänderte bereits übernommene Rückgabe ist eine neue Vorgangskennung erforderlich. Ein Entwurf allein erteilt keine Rechte. Protokoll und Prüfvermerk sind lokale Angaben, keine Signatur oder Berechtigungsverwaltung.
 
-Der [gemeinsame Vertrag](Koordination.md) gilt für Auftrag und Ergebnis. Die Beispielhülle oder ein passender Einzelauftrag kann geladen werden. Die Rückgabe enthält request und result mit dem Kostenvergleich unter result.payload. Der interne Revisionsprüfwert einer .kplan ist kein bestätigter Snapshot. Ohne produktive Identitäts- und Rechteauflösung bleibt die gekoppelte Aktion für reale Projekte gesperrt. Der lokale Export enthält den Fachinhalt separat.
+Bei Revisionswechsel werden nur geänderte Mengen neu gebildet. Bei manuellen Korrekturen zeigt COST den Konflikt. Die Datei selbst muss zur bisherigen Revisionskette gehören. Einzelobjekte und Maße sind geschossbezogen. P27, HF-03 und die Beispielübergabe dienen ausschließlich automatisierten Tests.
 
-Die beiden eingecheckten JSON-Dateien enthalten ein synthetisches Modell und die erwartete Übergabe für dieses Modul. Sie sind Entwicklungsbeispiele und keine direkt in PLAN zu öffnenden Projektdateien.
+## Astra
 
-- [Synthetischer Quellstand P27](../beispiele/PLAN-P27.json)
-- [Auftrag und erwartetes Ergebnis](../beispiele/uebergabe.json)
-- Modulkennung cost im Vertrag kionov.plan-handoff/1
-- Fachaktion previewForecast mit Fokus auf HF-03
+Die lokale Rechenregel funktioniert ohne Modell. Für KI unter **Astra → KI auf diesem Rechner** einen eigenen, vollständig offline betriebenen Modellserver mit OpenAI-kompatibler Chat-Completions-Schnittstelle und Funktionsaufrufen verwenden. Port und Modellkennung eintragen. Die Umgebungsvariablen `KIONOV_COST_PORT` und `KIONOV_COST_MODEL` können die Felder vorbelegen. Es wird kein Modell mitgeliefert oder heruntergeladen.
 
-### Daten aus PLAN
+COST spricht über das lokale curl ausschließlich `http://127.0.0.1:<Port>/v1/chat/completions` an. Proxy, Weiterleitungen und curl-Konfigurationsdateien werden nicht verwendet. Verwende keinen Dienst, der selbst Daten weiterleitet. Bestätige den Offline-Betrieb und löse jede Anfrage selbst aus. Übermittelt werden Frage, ausgewählte Position mit Gewerk und Phase, Mengen, Preise, Rechenergebnisse und offene Punkte. Keine Kennwörter oder vertraulichen Zusatzdaten in die Frage schreiben.
 
-Modellmengen je Bauteil und Geschoss, Öffnungsabzüge, Regeln für Netto- und Bruttomengen, Bauphasen und Revisionsvergleich.
-
-### Fachdaten ergänzen
-
-COST ergänzt Positionsstruktur, Preisstand, Währung, externe Mengenbelege, Budget und Prognosen. Ein Mengenblatt aus PLAN behält seine Bauteilherkunft.
-
-### Bei neuer Revision
-
-Bei neuer Fläche nur geänderte Mengen neu bewerten. Eine manuelle Korrektur derselben Zeile wird als Konflikt gezeigt.
-
-### Rückgabe an PLAN
-
-Kostenbezug je Element, Variantenvergleich und ungeklärte Mengen, nur für berechtigte Rollen.
-
-## Astra anbinden
-
-1. Für den gewählten Bereich nur zulässige Daten aus dem bestätigten Quellstand lesen. Den Umfang und fehlende Werte sichtbar machen.
-2. Einen typisierten Auftrag mit Projekt, Revision, Prüfwert und eindeutiger Vorgangskennung erstellen. Den Auftrag fachlich validieren, bevor ein Werkzeug läuft.
-3. Das Werkzeug erzeugt einen Entwurf mit Quellen und Annahmen. Änderungen am Quellstand während des Laufs führen zu einem sichtbaren Konflikt.
-4. Betroffene Objekte markieren, die vorgeschlagene Änderung erklären und Korrekturen zulassen. Übernehmen und Rücknahme protokollieren.
-5. Nur eine berechtigte Person entscheidet über die Weitergabe. Das Ergebnis muss erneut gegen den Ausgangsstand geprüft werden. Einen identischen Auftrag höchstens einmal anwenden.
-
-Der aktuelle Astra-Bereich verwendet lokale Regeln aus [fach.rs](../src/fach.rs). Modellzugriff, KI-Dienst, Werkzeugberechtigungen und sicherer Rückkanal sind getrennte Entwicklungsaufgaben.
+Das Modell darf genau einen Aufruf von `kosten_vorschau` vorschlagen. COST prüft die Argumente und rechnet selbst. Du kannst den Vorschlag ändern, verwerfen oder in C einsetzen. Bei geändertem Preis einen gültigen Preisbeleg ergänzen. Eine geänderte Auswahl oder Kostenbasis verwirft veraltete Antworten. Eine laufende Anfrage kann abgebrochen werden. **Strg+Z** nimmt die Änderung zurück. Die KI trifft keine Budget-, Vergabe- oder Freigabeentscheidung.

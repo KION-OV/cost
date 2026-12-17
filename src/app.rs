@@ -41,6 +41,8 @@ enum Datei {
     Plan,
     Entwurf,
     Speichern,
+    Fortschreiben,
+    Csv,
     Blatt,
     Export,
     Auftrag,
@@ -51,7 +53,7 @@ enum Datei {
 enum Aktion {
     Oeffnen(Datei),
     Pfad(PathBuf),
-    Beispiel,
+    Neu,
     Schliessen,
 }
 struct Arbeit {
@@ -80,6 +82,8 @@ pub struct App {
     seite: Seite,
     letzte: Seite,
     plan: Plan,
+    ki: crate::astra::Astra,
+    projektname: String,
     kosten: crate::kosten_ui::Ansicht,
     stand: Stand,
     gesichert: Stand,
@@ -107,9 +111,7 @@ fn einstellung() -> Option<PathBuf> {
     dir.map(|x| x.join("KIONOV").join(ID).join("navigation.json"))
 }
 fn startziel(p: &Plan) -> Option<String> {
-    if p.bezug.beispiel && p.index(FOKUS).is_some() {
-        Some(FOKUS.into())
-    } else {
+    {
         p.teile
             .iter()
             .find(|v| v.geschoss == p.aktiv)
@@ -125,7 +127,7 @@ impl App {
                 menu = serde_json::from_slice(&b).unwrap_or_default()
             }
         }
-        let seite = if p.bezug.beispiel {
+        let seite = if p.bezug.beispiel || p.eigen() {
             Seite::Arbeit
         } else {
             Seite::Modell
@@ -144,6 +146,8 @@ impl App {
             details: false,
             schmal: false,
             plan: p,
+            ki: Default::default(),
+            projektname: String::new(),
             kosten: crate::kosten_ui::Ansicht::neu(&stand.fach),
             stand: stand.clone(),
             gesichert: stand,
@@ -208,7 +212,8 @@ impl App {
                 ),
                 false,
             );
-            self.kosten.import = None;
+            self.kosten = crate::kosten_ui::Ansicht::neu(&self.stand.fach);
+            self.ki = Default::default();
             let neu = Schritt {
                 vorher,
                 titel: name,
@@ -242,12 +247,22 @@ impl App {
                 self.melden(e, true);
                 return;
             }
-            self.stand.markierung = self
-                .stand
+            self.stand
                 .fach
-                .positionen
-                .get(self.kosten.index)
-                .and_then(|z| z.waende.first().cloned());
+                .buch
+                .protokoll
+                .push(format!("Übernommen · {}", text));
+            self.stand.markierung =
+                self.stand
+                    .fach
+                    .positionen
+                    .get(self.kosten.index)
+                    .and_then(|z| {
+                        z.objekt
+                            .clone()
+                            .filter(|id| self.plan.index(id).is_some())
+                            .or_else(|| z.waende.first().cloned())
+                    });
         } else {
             self.stand.markierung = self.wahl.clone()
         }
@@ -256,11 +271,13 @@ impl App {
         self.melden("Lokaler Entwurf. Keine Freigabe oder Übertragung.", false);
     }
     fn neuer_stand(&mut self, p: Plan) {
-        let seite = if p.bezug.beispiel {
+        let seite = if p.bezug.beispiel || p.eigen() {
             Seite::Arbeit
         } else {
             Seite::Modell
         };
+        self.ki = Default::default();
+        self.projektname.clear();
         self.wahl = startziel(&p);
         self.plan = p;
         self.stand = Stand {
@@ -289,7 +306,7 @@ impl App {
     }
     fn start(&mut self, aktion: Aktion, c: &Context) {
         match aktion {
-            Aktion::Beispiel => self.neuer_stand(Plan::beispiel()),
+            Aktion::Neu => self.neuer_stand(Plan::lokal(String::new(), String::new())),
             Aktion::Schliessen => {
                 self.exit_ok = true;
                 c.send_viewport_cmd(ViewportCommand::Close)
@@ -310,7 +327,13 @@ impl App {
                 {
                     let picker = rfd::FileDialog::new();
                     let pfad = match art {
-                        Datei::Blatt => picker.add_filter("Kostenblatt", &["csv"]).pick_file(),
+                        Datei::Csv => picker
+                            .add_filter("LV", &["csv"])
+                            .set_file_name("Kosten-LV.csv")
+                            .save_file(),
+                        Datei::Blatt => picker
+                            .add_filter("Kostenblatt", &["csv", "tsv", "txt"])
+                            .pick_file(),
                         Datei::Auftrag => picker.add_filter("PLAN-Auftrag", &["json"]).pick_file(),
                         Datei::Export | Datei::Austausch => picker
                             .add_filter("JSON", &["json"])
@@ -319,7 +342,9 @@ impl App {
                         Datei::Revision | Datei::Plan => {
                             picker.add_filter("KIONOV.plan", &["kplan"]).pick_file()
                         }
-                        Datei::Entwurf => picker.add_filter("Fachentwurf", &["json"]).pick_file(),
+                        Datei::Fortschreiben | Datei::Entwurf => {
+                            picker.add_filter("Fachentwurf", &["json"]).pick_file()
+                        }
                         Datei::Speichern => picker
                             .add_filter("Fachentwurf", &["json"])
                             .set_file_name(format!("KIONOV-{ID}-Entwurf.json"))
@@ -345,26 +370,36 @@ impl App {
                 }
                 Err(e) => self.melden(e, true),
             },
-            Datei::Entwurf => match entwurf::lesen(path, &self.plan) {
-                Ok(s) => {
-                    self.kosten = crate::kosten_ui::Ansicht::neu(&s.fach);
-                    self.stand = s.clone();
-                    self.gesichert = s;
-                    self.historie.clear();
-                    self.wieder.clear();
-                    self.wahl = self
-                        .stand
-                        .markierung
-                        .clone()
-                        .or_else(|| startziel(&self.plan));
-                    if let Some(v) = self.auswahl() {
-                        self.plan.aktiv = v.geschoss;
+            Datei::Fortschreiben | Datei::Entwurf => {
+                match entwurf::oeffnen(path, &self.plan, matches!(art, Datei::Fortschreiben)) {
+                    Ok((neu, s)) => {
+                        if let Some(p) = neu {
+                            self.neuer_stand(p)
+                        }
+                        self.ki = Default::default();
+                        self.kosten = crate::kosten_ui::Ansicht::neu(&s.fach);
+                        self.stand = s.clone();
+                        self.gesichert = if matches!(art, Datei::Fortschreiben) {
+                            Stand::default()
+                        } else {
+                            s
+                        };
+                        self.historie.clear();
+                        self.wieder.clear();
+                        self.wahl = self
+                            .stand
+                            .markierung
+                            .clone()
+                            .or_else(|| startziel(&self.plan));
+                        if let Some(v) = self.auswahl() {
+                            self.plan.aktiv = v.geschoss;
+                        }
+                        self.weg(Seite::Arbeit);
+                        self.melden("Kostenprojekt geprüft und geöffnet.", false)
                     }
-                    self.weg(Seite::Arbeit);
-                    self.melden("Entwurf zum aktuellen PLAN-Stand geöffnet.", false)
+                    Err(e) => self.melden(e, true),
                 }
-                Err(e) => self.melden(e, true),
-            },
+            }
             Datei::Blatt | Datei::Auftrag => {
                 let result = (|| -> Result<(), String> {
                     if std::fs::metadata(path).map_err(|e| e.to_string())?.len() > 1024 * 1024 {
@@ -377,20 +412,10 @@ impl App {
                             .unwrap_or_default()
                             .to_string_lossy()
                             .to_string();
-                        self.stand.fach.clone().import(&name, &t, &self.plan)?;
-                        self.kosten.import = Some((name, t));
+                        self.kosten.import = Some(crate::lv::Blatt::lesen(name, &t)?);
                     } else {
                         let a = crate::transfer::Auftrag::lesen(&t, &self.plan)?;
-                        if self.stand.fach.auftrag.as_ref() != Some(&a) {
-                            if self.stand.fach.erledigt.contains_key(&a.operation_id) {
-                                return Err("Vorgangskennung bereits verwendet.".into());
-                            }
-                            let alt = self.stand.clone();
-                            self.stand.fach.auftrag = Some(a);
-                            self.stand.fach.uebernommen = false;
-                            self.stand.vorschlag = None;
-                            self.merke(alt, "PLAN-Auftrag");
-                        }
+                        self.verknuepfen(a)?;
                     }
                     Ok(())
                 })();
@@ -399,6 +424,15 @@ impl App {
                     Err(e) => self.melden(e, true),
                 }
             }
+            Datei::Csv => match self
+                .plan
+                .aktuell()
+                .and_then(|_| self.stand.fach.validieren(&self.plan))
+                .and_then(|_| crate::lv::csv(&self.stand.fach, path))
+            {
+                Ok(()) => self.melden("LV mit C als neuer Basis gespeichert und geprüft.", false),
+                Err(e) => self.melden(e, true),
+            },
             Datei::Export | Datei::Austausch => {
                 match self
                     .plan
@@ -456,12 +490,16 @@ impl App {
             match r {
                 Ok(p) => {
                     if revision {
-                        if !self.plan.nachfolger(&p) {
+                        if !self.plan.eigen() && !self.plan.nachfolger(&p) {
                             self.melden("Eine neuere Revision desselben Projekts wählen.", true);
                             return;
                         }
                         let mut s = self.stand.clone();
                         let n = s.fach.revision(&p);
+                        s.fach.buch.protokoll.push(format!(
+                            "{} → {} · {} Mengen neu",
+                            self.plan.bezug.revision, p.bezug.revision, n
+                        ));
                         s.vorschlag = None;
                         s.markierung = None;
                         self.neuer_stand(p);
@@ -673,8 +711,12 @@ impl App {
                         ui.menu_button("Öffnen", |ui| {
                             for (s, a) in [
                                 ("PLAN-Datei …", Aktion::Oeffnen(Datei::Plan)),
-                                ("Fachentwurf …", Aktion::Oeffnen(Datei::Entwurf)),
-                                ("Campus Lindenhof · Beispiel", Aktion::Beispiel),
+                                ("Kostenprojekt / Entwurf …", Aktion::Oeffnen(Datei::Entwurf)),
+                                (
+                                    "Älteren Entwurf fortschreiben …",
+                                    Aktion::Oeffnen(Datei::Fortschreiben),
+                                ),
+                                ("Neues Kostenprojekt", Aktion::Neu),
                             ] {
                                 if ui.button(s).clicked() {
                                     ui.close_menu();
@@ -690,7 +732,11 @@ impl App {
                             self.details = !self.details
                         }
                         if breite >= 1060. {
-                            let text = format!("KIONOV.plan  ·  {}", self.plan.bezug.revision);
+                            let text = if self.plan.eigen() {
+                                "Lokales Projekt".into()
+                            } else {
+                                format!("KIONOV.plan  ·  {}", self.plan.bezug.revision)
+                            };
                             if ui
                                 .add(
                                     Label::new(RichText::new(text).font(sem(13.)).color(TEAL))
@@ -725,7 +771,9 @@ impl App {
                     } else {
                         "Unverändert"
                     };
-                    let quelle = if p.bezug.beispiel {
+                    let quelle = if p.eigen() {
+                        "Kostenprojekt"
+                    } else if p.bezug.beispiel {
                         "Beispieldaten"
                     } else {
                         "KPLAN · nur lesen"
@@ -891,11 +939,7 @@ impl App {
             ui.label(title("Projekt", 19.));
             ui.label(&self.plan.name);
         }
-        textzeile(
-            ui,
-            "Quelle",
-            &format!("PLAN · {}", self.plan.bezug.revision),
-        );
+        textzeile(ui, "Quelle", &self.plan.bezug.revision);
         ui.add_space(6.);
         ui.separator();
         ui.add_space(7.);
@@ -923,7 +967,9 @@ impl App {
             ui.label(title("Astra", 19.));
             ui.label(txt("Lokale Vorschau"));
         });
-        let frage = if kostenansicht {
+        let frage = if self.plan.eigen() && !kostenansicht {
+            "Wie beginne ich?"
+        } else if kostenansicht {
             AUFTRAG
         } else {
             "Welche Daten aus PLAN kann ich hier verwenden?"
@@ -936,7 +982,9 @@ impl App {
                 ui.set_width(ui.available_width());
                 ui.label(bold(frage, 13.));
             });
-        let hint = if kostenansicht {
+        let hint = if self.plan.bezug.projekt_id.is_empty() {
+            "Lege ein Projekt an oder öffne eine Datei.".into()
+        } else if kostenansicht {
             self.empfehlung()
         } else {
             fach::pruefe(&self.plan)
@@ -944,15 +992,16 @@ impl App {
         ui.add_space(3.);
         ui.label(&hint);
         ui.add_space(4.);
-        if primary(
-            ui,
-            if kostenansicht {
-                AKTION
-            } else {
-                "Prüfhinweis vormerken"
-            },
-        )
-        .clicked()
+        if !self.plan.bezug.projekt_id.is_empty()
+            && primary(
+                ui,
+                if kostenansicht {
+                    AKTION
+                } else {
+                    "Prüfhinweis vormerken"
+                },
+            )
+            .clicked()
         {
             if kostenansicht || self.seite != Seite::Arbeit {
                 self.astra()
@@ -984,6 +1033,12 @@ impl App {
         {
             let alt = self.stand.clone();
             self.stand.fach.uebernommen = false;
+            self.stand.fach.buch.geprueft = None;
+            self.stand
+                .fach
+                .buch
+                .protokoll
+                .push("Übernahme zurückgenommen".into());
             self.stand.vorschlag = None;
             self.stand.markierung = None;
             self.merke(alt, "Astra · Übernahme zurückgenommen");
@@ -992,9 +1047,24 @@ impl App {
             ui.label(RichText::new("Im Entwurf").font(sem(13.)).color(GUT));
             ui.label(txt(t));
         }
-        ui.label(txt(
-            "Vorschläge folgen lokalen Regeln. Kein KI-Dienst verbunden.",
-        ));
+        ui.label(txt("Die Berechnung oben folgt lokalen Regeln."));
+        if kostenansicht {
+            if let Some((neu, grund)) =
+                self.ki
+                    .zeigen(ui, &self.plan, &self.stand.fach, self.kosten.index)
+            {
+                let alt = self.stand.clone();
+                self.stand.fach = neu;
+                self.korrektur(&alt);
+                self.stand
+                    .fach
+                    .buch
+                    .protokoll
+                    .push(format!("KI-Vorschau · {grund}"));
+                self.stand.vorschlag = Some(grund);
+                self.merke(alt, "Astra · KI-Vorschau");
+            }
+        }
         ui.separator();
         ui.add_space(3.);
         ui.label(bold("Eigene Notiz", 14.));
@@ -1034,16 +1104,119 @@ impl App {
             self.weg(Seite::Modell);
         }
     }
+    fn verknuepfen(&mut self, a: crate::transfer::Auftrag) -> Result<(), String> {
+        if self.stand.fach.auftrag.as_ref() == Some(&a) {
+            return Ok(());
+        }
+        if self.stand.fach.erledigt.contains_key(&a.operation_id) {
+            return Err("Vorgangskennung bereits verwendet.".into());
+        }
+        let alt = self.stand.clone();
+        if let Some(id) = a.focus.first() {
+            self.wahl = Some(id.clone());
+            if let Some(v) = self.auswahl() {
+                self.plan.aktiv = v.geschoss
+            }
+            if let Some(i) = self
+                .stand
+                .fach
+                .positionen
+                .iter()
+                .position(|z| z.waende.contains(id) || z.objekt.as_ref() == Some(id))
+            {
+                self.kosten.index = i
+            }
+        }
+        self.stand.fach.auftrag = Some(a);
+        self.stand.fach.uebernommen = false;
+        self.stand.fach.buch.geprueft = None;
+        self.stand.vorschlag = None;
+        self.merke(alt, "PLAN-Auftrag");
+        Ok(())
+    }
+    fn korrektur(&mut self, alt: &Stand) {
+        self.stand.vorschlag = None;
+        self.stand.fach.buch.geprueft = None;
+        if alt
+            .fach
+            .auftrag
+            .as_ref()
+            .is_some_and(|a| alt.fach.erledigt.contains_key(&a.operation_id))
+            && (self.stand.fach.positionen != alt.fach.positionen
+                || alt.fach.stichtag != self.stand.fach.stichtag)
+        {
+            self.stand.fach.auftrag = None;
+            self.melden(
+                "Lokale Korrektur. Für die PLAN-Rückgabe einen neuen Auftrag wählen.",
+                false,
+            )
+        }
+        self.stand.fach.uebernommen = false;
+    }
     fn kostenbereich(&mut self, ui: &mut Ui, c: &Context) {
+        if self.plan.bezug.projekt_id.is_empty() {
+            band(ui, "Kostenprojekt anlegen");
+            ui.label(
+                "Mit einem eigenen Leistungsverzeichnis beginnen oder ein PLAN-Modell öffnen.",
+            );
+            ui.add(
+                TextEdit::singleline(&mut self.projektname)
+                    .hint_text("Projektname")
+                    .char_limit(180),
+            );
+            ui.horizontal_wrapped(|ui| {
+                if ui
+                    .add_enabled(
+                        !self.projektname.trim().is_empty(),
+                        Button::new("Projekt anlegen"),
+                    )
+                    .clicked()
+                {
+                    let id = format!(
+                        "cost-{}-{}",
+                        std::process::id(),
+                        std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_nanos()
+                    );
+                    let p = Plan::lokal(self.projektname.trim().into(), id);
+                    self.neuer_stand(p);
+                    self.stand
+                        .fach
+                        .buch
+                        .protokoll
+                        .push("Kostenprojekt angelegt".into());
+                }
+                if ui.button("PLAN-Modell öffnen").clicked() {
+                    self.anfordern(Aktion::Oeffnen(Datei::Plan), c)
+                }
+                if ui.button("Projektdatei öffnen").clicked() {
+                    self.anfordern(Aktion::Oeffnen(Datei::Entwurf), c)
+                }
+            });
+            return;
+        }
         let mut cmd = None;
         ui.horizontal_wrapped(|ui| {
             for (label, art) in [
                 ("Kostenblatt …", Datei::Blatt),
-                ("Neue Revision …", Datei::Revision),
+                (
+                    if self.plan.eigen() {
+                        "Modell anbinden …"
+                    } else {
+                        "Neue Revision …"
+                    },
+                    Datei::Revision,
+                ),
+                ("LV als CSV …", Datei::Csv),
                 ("Export …", Datei::Export),
-                ("Auftrag …", Datei::Auftrag),
+                ("Auftragsdatei …", Datei::Auftrag),
                 ("Rückgabe …", Datei::Austausch),
             ] {
+                if self.plan.eigen() && matches!(art, Datei::Auftrag) {
+                    continue;
+                }
                 if matches!(art, Datei::Revision)
                     && (self.plan.bezug.beispiel || self.stand.fach.positionen.is_empty())
                 {
@@ -1060,6 +1233,26 @@ impl App {
                 }
             }
         });
+        if !self.plan.eigen() && !self.plan.bezug.beispiel {
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("PLAN-Auftrag verknüpfen").clicked() {
+                    match crate::transfer::Auftrag::aktiv(&self.plan)
+                        .and_then(|a| self.verknuepfen(a))
+                    {
+                        Ok(()) => self.melden("Auftrag und Fokus geprüft.", false),
+                        Err(e) => self.melden(e, true),
+                    }
+                }
+                if self.stand.fach.auftrag.is_some() && ui.button("Verknüpfung lösen").clicked() {
+                    let alt = self.stand.clone();
+                    self.stand.fach.auftrag = None;
+                    self.stand.fach.buch.geprueft = None;
+                    self.stand.fach.uebernommen = false;
+                    self.stand.vorschlag = None;
+                    self.merke(alt, "Auftrag gelöst");
+                }
+            });
+        }
         if let Some(a) = cmd {
             if matches!(a, Datei::Revision) && self.offen() {
                 self.melden(
@@ -1076,20 +1269,12 @@ impl App {
             self.melden(e, true)
         }
         if self.stand != alt {
-            self.stand.vorschlag = None;
-            if alt
-                .fach
-                .auftrag
-                .as_ref()
-                .is_some_and(|a| alt.fach.erledigt.contains_key(&a.operation_id))
+            if self.stand.fach.positionen != alt.fach.positionen
+                || self.stand.fach.stichtag != alt.fach.stichtag
+                || self.stand.fach.buch.fix != alt.fach.buch.fix
             {
-                self.stand.fach.auftrag = None;
-                self.melden(
-                    "Lokale Korrektur. Für die PLAN-Rückgabe einen neuen Auftrag laden.",
-                    false,
-                )
+                self.korrektur(&alt);
             }
-            self.stand.fach.uebernommen = false;
             self.merke(alt, "Fachwerte");
         }
         if let Some(a) = &self.stand.fach.auftrag {
@@ -1099,6 +1284,38 @@ impl App {
                 a.focus.join(", ")
             )));
         }
+        if self.stand.fach.uebernommen {
+            ui.horizontal_wrapped(|ui| {
+                let e = &mut self.kosten.editor;
+                ui.add(
+                    TextEdit::singleline(&mut e.person)
+                        .desired_width(150.)
+                        .hint_text("Geprüft von"),
+                );
+                ui.add(
+                    TextEdit::singleline(&mut e.datum)
+                        .desired_width(110.)
+                        .hint_text("JJJJ-MM-TT"),
+                );
+                if ui
+                    .add_enabled(
+                        !e.person.trim().is_empty() && fach::datum(&e.datum),
+                        Button::new("Prüfung vermerken"),
+                    )
+                    .clicked()
+                {
+                    let alt = self.stand.clone();
+                    let text = format!("{} · {}", e.person, e.datum);
+                    self.stand.fach.buch.geprueft = Some(text.clone());
+                    self.stand
+                        .fach
+                        .buch
+                        .protokoll
+                        .push(format!("Prüfung · {text}"));
+                    self.merke(alt, "Prüfung");
+                }
+            });
+        }
         ui.label(txt(GRENZE));
     }
     fn inhalt(&mut self, ui: &mut Ui, c: &Context) {
@@ -1106,7 +1323,9 @@ impl App {
         ui.label(txt(format!(
             "{}    /    {}",
             self.plan.name,
-            if self.plan.bezug.beispiel {
+            if self.plan.eigen() {
+                "Lokales Kostenprojekt"
+            } else if self.plan.bezug.beispiel {
                 "Beispielprojekt"
             } else {
                 "KIONOV.plan"
@@ -1125,24 +1344,24 @@ impl App {
                 Seite::Arbeit=>{
 self.kostenbereich(ui,c);
  }
- Seite::Modell=>self.ansicht.zeichnen(ui,&mut self.plan,&mut self.wahl),
+ Seite::Modell if self.plan.eigen()=>{ui.label("Kein Modell angebunden. In der Kostenprognose kannst du ein PLAN-Modell mit dem LV verbinden.");if ui.button("Zur Kostenprognose").clicked(){self.weg(Seite::Arbeit)}},Seite::Modell=>self.ansicht.zeichnen(ui,&mut self.plan,&mut self.wahl),
                 Seite::Projekt=>{
                     ui.label(title(&self.plan.name,21.));
                     let p=&self.plan;
-                    for (n,v) in [("Quelle",if p.bezug.beispiel{"Katalogbeispiel"}else{"KIONOV.plan · Format 2"}),("Projektkennung",p.bezug.projekt_id.as_str()),("Revision",p.bezug.revision.as_str())]{textzeile(ui,n,v);}
+                    for (n,v) in [("Quelle",if p.eigen(){"Kostenprojekt"}else if p.bezug.beispiel{"Katalogbeispiel"}else{"KIONOV.plan · Format 2"}),("Projektkennung",p.bezug.projekt_id.as_str()),("Revision",p.bezug.revision.as_str())]{textzeile(ui,n,v);}
                     ui.label(txt("Prüfwert des Stands"));ui.add(Label::new(RichText::new(&p.bezug.digest).monospace().size(12.)).wrap());
                     ui.add_space(8.);
                     ui.horizontal_wrapped(|ui|{
                        if ui.button("PLAN-Datei öffnen").clicked(){self.anfordern(Aktion::Oeffnen(Datei::Plan),c)}
                        if ui.button("Entwurf laden").clicked(){self.anfordern(Aktion::Oeffnen(Datei::Entwurf),c)}
-                       if ui.button("Beispiel öffnen").clicked(){self.anfordern(Aktion::Beispiel,c)}
+                       if ui.button("Neues Kostenprojekt").clicked(){self.anfordern(Aktion::Neu,c)}
                     });
-                    if !self.plan.bezug.beispiel{self.auswertung(ui);}
+                    if !self.plan.eigen()&&!self.plan.bezug.beispiel{self.auswertung(ui);}
                     band(ui,"Übernahme und Rückgabe");ui.label(DATEN);
                     ui.label(RUECKGABE);
-                    ui.label(txt("Die erste Version liest die Zeichenobjekte der Geschosse. Sie ändert keine PLAN-Datei. Übergaben an andere Systeme bleiben Entwürfe."));
+                    ui.label(txt("Die PLAN-Datei bleibt unverändert. Rückgaben bleiben Entwürfe."));
                 }
-                Seite::Verlauf=>{
+                Seite::Verlauf=>{for s in self.stand.fach.buch.protokoll.iter().rev(){ui.label(s);}ui.separator();
                     ui.label("Die letzten 80 lokalen Änderungen bleiben bis zum Projektwechsel oder Schließen verfügbar.");
                     if self.historie.is_empty(){ui.label(txt("Bisher gibt es keine Änderungen im Verlauf."));}
                     for (i,s) in self.historie.iter().enumerate().rev(){ui.separator();ui.label(format!("{:02}    {}",i+1,s.titel));}
@@ -1151,7 +1370,7 @@ self.kostenbereich(ui,c);
                 Seite::Hilfe=>{
                     ui.label(title(NAME,20.));ui.label(KURZ);band(ui,"Bedienung");
                     for a in ["Strg+K öffnet die Suche. Wähle mit den Pfeiltasten und bestätige mit Eingabe. Esc führt zurück.","Strg+O öffnet eine .kplan-Datei. Du kannst sie auch auf das Fenster ziehen. Zum Laden eines Fachentwurfs zuerst denselben PLAN-Stand öffnen.","Strg+S sichert eine neue .json-Datei. Vorhandene Dateien bleiben unverändert. Strg+Z nimmt einen Arbeitsschritt zurück, Strg+Y wiederholt ihn.","Die Lupe und das Menü sind auch bei schmalen Fenstern erreichbar. Details zeigt Auswahl und Astra. F1 öffnet die Hilfe."]{ui.label(a);}
-                    band(ui,"Entwicklungsstand");ui.label(GRENZE);ui.label("Der lokale Vorschlag dient dem Test der Bedienung. Es gibt keinen externen KI-Aufruf, keine automatische Freigabe und keinen Versand.");
+                    band(ui,"Entwicklungsstand");ui.label(GRENZE);ui.label("Astra verwendet lokale Regeln und auf Wunsch ein lokales KI-Modell. Rückgaben bleiben Entwürfe. Keine automatische Freigabe und kein Versand.");
                     if ui.button("Zurück").clicked(){self.weg(self.letzte)}
                 }
             }
@@ -1291,11 +1510,12 @@ self.kostenbereich(ui,c);
             let response = Modal::new(Id::new("pfad")).show(c, |ui| {
                 ui.set_width(460.);
                 ui.label(match art {
+                    Datei::Csv => "Neue LV-Datei (.csv)",
                     Datei::Blatt => "Kostenblatt (.csv)",
                     Datei::Auftrag => "PLAN-Auftrag (.json)",
                     Datei::Export | Datei::Austausch => "Neue JSON-Datei",
                     Datei::Revision | Datei::Plan => "Pfad zur .kplan-Datei",
-                    Datei::Entwurf => "Pfad zur Entwurfsdatei",
+                    Datei::Fortschreiben | Datei::Entwurf => "Pfad zur Entwurfsdatei",
                     Datei::Speichern => "Neuer Dateiname (.json)",
                 });
                 ui.text_edit_singleline(pfad);
@@ -1467,7 +1687,7 @@ mod tests {
         let neu = app.stand.clone();
         assert_ne!(alt, neu);
         assert!(app.offen());
-        app.anfordern(Aktion::Beispiel, &c);
+        app.anfordern(Aktion::Neu, &c);
         assert!(app.bestaetigung.is_some());
         app.rueck(false);
         assert_eq!(app.stand, alt);

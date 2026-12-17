@@ -302,6 +302,50 @@ mod tests {
         assert!(!doc.bezug.beispiel);
         assert!(Plan::oeffnen(&file, &AtomicBool::new(true)).is_err());
         assert_eq!(fs::read(&file).unwrap(), before);
+        // Isolated OS account directory for the adapter. Never open a personal register here.
+        let konto = root.join("konto");
+        let ordner = konto.join(".kionov/plan");
+        fs::create_dir_all(&ordner).unwrap();
+        let reg = ordner.join("auftraege-v1.sqlite");
+        let register = Connection::open(&reg).unwrap();
+        register.execute_batch("CREATE TABLE grants (app TEXT, project TEXT, revision TEXT, digest TEXT, model TEXT, op TEXT, focus TEXT, state TEXT)").unwrap();
+        register
+            .execute(
+                "INSERT INTO grants VALUES('cost',?1,?2,?3,'haus','v1',?4,'active')",
+                params![
+                    doc.bezug.projekt_id,
+                    doc.bezug.revision,
+                    doc.bezug.digest,
+                    r#"["item/1"]"#
+                ],
+            )
+            .unwrap();
+        drop(register);
+        let run = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "kplan::tests::register_kind", "--ignored"])
+            .env(
+                if cfg!(windows) {
+                    "LOCALAPPDATA"
+                } else {
+                    "HOME"
+                },
+                &konto,
+            )
+            .env("KOSTEN_TEST_DATEI", &file)
+            .output()
+            .unwrap();
+        assert!(
+            run.status.success(),
+            "{} {}",
+            String::from_utf8_lossy(&run.stdout),
+            String::from_utf8_lossy(&run.stderr)
+        );
+        assert!(String::from_utf8_lossy(&run.stdout).contains("1 passed"));
+        fs::remove_file(reg).unwrap();
+        fs::remove_dir(&ordner).unwrap();
+        fs::remove_dir(konto.join(".kionov")).unwrap();
+        fs::remove_dir(konto).unwrap();
+        assert_eq!(fs::read(&file).unwrap(), before);
         db.execute_batch("UPDATE revisions SET digest='fehler'")
             .unwrap();
         assert!(Plan::oeffnen(&file, &stop).is_err());
@@ -310,5 +354,35 @@ mod tests {
         drop(db);
         fs::remove_file(&file).unwrap();
         fs::remove_dir(&root).unwrap();
+    }
+    #[test]
+    #[ignore = "wird mit isoliertem Register von echtes_format_nur_lesen aufgerufen"]
+    fn register_kind() {
+        let path = std::path::PathBuf::from(std::env::var_os("KOSTEN_TEST_DATEI").unwrap());
+        let reg = crate::planauftrag::register().unwrap();
+        assert_eq!(
+            reg,
+            path.parent()
+                .unwrap()
+                .join("konto/.kionov/plan/auftraege-v1.sqlite")
+        );
+        let p = Plan::oeffnen(&path, &AtomicBool::new(false)).unwrap();
+        let mut f = crate::fach::Fach::default();
+        let lv="Code;Position;Gewerk;Einheit;Preiseinheit;Waehrung;Budget;MengeB;PreisB;Preisstand;GueltigBis;Beleg\nF;Wand;Putz;m²;m²;EUR;400;10;20;2026-01-01;2026-12-31;Liste";
+        f.import("wand.csv", lv, &p).unwrap();
+        f.stichtag = "2026-06-15".into();
+        f.auftrag = Some(crate::transfer::Auftrag::aktiv(&p).unwrap());
+        f.positionen[0].waende.insert("item/1".into());
+        f.positionen[0].aktualisieren(&p, true);
+        f.anwenden(&p).unwrap();
+        let v = f.export(&p, true).unwrap();
+        assert_eq!(v["result"]["payload"]["summenCent"]["c"], 27000);
+        assert_eq!(v["result"]["undoRef"], "v1");
+        Connection::open(reg)
+            .unwrap()
+            .execute("UPDATE grants SET state='withdrawn'", [])
+            .unwrap();
+        assert!(f.export(&p, true).is_err());
+        assert!(f.export(&p, false).is_ok());
     }
 }

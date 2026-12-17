@@ -2,14 +2,18 @@
 mod ansicht;
 mod anzeige;
 mod app;
+mod astra;
 mod auswertung;
 mod design;
 mod entwurf;
 mod fach;
 mod kosten_ui;
 mod kplan;
+mod lv;
 mod plan;
+mod planauftrag;
 mod profil;
+mod projekt;
 mod transfer;
 
 use eframe::egui;
@@ -60,17 +64,17 @@ fn main() -> Result<(), String> {
     let quelle = if let Some(datei) = pfad {
         plan::Plan::oeffnen(&datei, &AtomicBool::new(false))?
     } else {
-        plan::Plan::beispiel()
+        plan::Plan::lokal(String::new(), String::new())
     };
     if pruefen {
         let d = fach::Fach::neu(&quelle);
         if d.validieren(&quelle).is_err() {
-            return Err("Fachbeispiel ungültig.".into());
+            return Err("Projekt ungültig.".into());
         }
         println!(
             "{}",
             serde_json::json!({"module":profil::ID,"plan":quelle.bezug,"levels":quelle.ebenen.len(),"objects":quelle.teile.len(),
-            "summary":(!quelle.bezug.beispiel).then(||serde_json::json!({"columns":auswertung::SPALTEN,"levels":auswertung::gruppieren(&quelle)})),"hint":fach::pruefe(&quelle),"preview":quelle.bezug.beispiel.then(||d.empfehlung(2))})
+            "summary":(!quelle.bezug.beispiel).then(||serde_json::json!({"columns":auswertung::SPALTEN,"levels":auswertung::gruppieren(&quelle)})),"hint":fach::pruefe(&quelle),"preview":d.positionen.first().map(|_|d.empfehlung(0))})
         );
         return Ok(());
     }

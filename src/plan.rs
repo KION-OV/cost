@@ -103,8 +103,34 @@ fn art(klasse: &str) -> (&str, &str) {
         _ => ("", "Unbekannt"),
     }
 }
+#[cfg(test)]
 pub const BEISPIEL: &str = include_str!("../beispiele/PLAN-P27.json");
 impl Plan {
+    pub fn lokal(name: String, id: String) -> Self {
+        use sha2::{Digest, Sha256};
+        let digest = format!(
+            "{:x}",
+            Sha256::digest(serde_json::to_vec(&("cost-local/1", &id, &name)).unwrap())
+        );
+        Self {
+            pfad: None,
+            nummer: 0,
+            name,
+            bezug: Bezug {
+                projekt_id: id,
+                revision: "Kostenprojekt".into(),
+                digest,
+                beispiel: false,
+            },
+            teile: vec![],
+            ebenen: vec!["Ohne Modell".into()],
+            aktiv: 0,
+        }
+    }
+    pub fn eigen(&self) -> bool {
+        self.pfad.is_none() && !self.bezug.beispiel && self.bezug.revision == "Kostenprojekt"
+    }
+    #[cfg(test)]
     pub fn beispiel() -> Self {
         let d: serde_json::Value = serde_json::from_str(BEISPIEL).expect("PLAN-Beispiel");
         let s = &d["base"]["structure"];
@@ -264,18 +290,42 @@ impl Plan {
     }
     pub fn aktuell(&self) -> Result<(), String> {
         if let Some(path) = &self.pfad {
-            let (_, rev) = kplan::load(path, &AtomicBool::new(false))?;
-            if rev.digest != self.bezug.digest {
+            let live = Self::oeffnen(path, &AtomicBool::new(false))?;
+            if live.bezug != self.bezug {
                 return Err("PLAN hat sich geändert. Neue Revision prüfen.".into());
             }
         }
         Ok(())
+    }
+    pub fn enthaelt(&self, alt: &Bezug) -> bool {
+        if alt.beispiel || self.bezug.projekt_id != alt.projekt_id {
+            return false;
+        }
+        let Some(path) = &self.pfad else { return false };
+        let Some(n) = alt
+            .revision
+            .rsplit_once(" · Stand ")
+            .and_then(|(_, v)| v.parse::<u64>().ok())
+        else {
+            return false;
+        };
+        if n >= self.nummer || self.aktuell().is_err() {
+            return false;
+        }
+        rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .and_then(|db| {
+                db.query_row("SELECT digest FROM revisions WHERE number=?1", [n], |row| {
+                    row.get::<_, String>(0)
+                })
+            })
+            .is_ok_and(|hash| hash == alt.digest)
     }
     pub fn nachfolger(&self, p: &Self) -> bool {
         !self.bezug.beispiel
             && !p.bezug.beispiel
             && self.bezug.projekt_id == p.bezug.projekt_id
             && p.nummer > self.nummer
+            && p.enthaelt(&self.bezug)
     }
     pub fn anzahl(&self, typ: &str) -> usize {
         self.teile.iter().filter(|v| v.art == typ).count()

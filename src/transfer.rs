@@ -33,6 +33,9 @@ impl Auftrag {
         let a: Self =
             serde_json::from_value(input).map_err(|e| format!("PLAN-Auftrag ungültig. {e}"))?;
         a.pruefen(p)?;
+        if !p.bezug.beispiel && a != Self::aktiv(p)? {
+            return Err("Auftrag ist nicht mehr aktiv.".into());
+        }
         if v["fixtureOnly"] == true
             && (v["expected"] != a.kopf() || v.as_object().unwrap().len() != 3)
         {
@@ -54,30 +57,63 @@ impl Auftrag {
             return Err("Kein gültiger COST-Auftrag.".into());
         }
         if !p.bezug.beispiel {
-            return Err("PLAN muss Modellkennung, Snapshot und Zugriffsrechte bestätigen. Lokaler Kostenexport bleibt möglich.".into());
+            let b = &p.bezug;
+            if p.eigen()
+                || self.project_id != b.projekt_id
+                || self.model_id.trim().is_empty()
+                || self.revision_id != b.revision
+                || self.snapshot_hash
+                    != crate::planauftrag::snapshot(
+                        &b.projekt_id,
+                        &self.model_id,
+                        &b.revision,
+                        &b.digest,
+                    )
+                || self.focus.iter().collect::<BTreeSet<_>>().len() != self.focus.len()
+                || self.focus.iter().any(|id| p.index(id).is_none())
+            {
+                return Err(
+                    "PLAN-Auftrag, Fokus und geöffneter Stand stimmen nicht überein.".into(),
+                );
+            }
+            return Ok(());
         }
-        let d: Value = serde_json::from_str(crate::plan::BEISPIEL).unwrap();
-        if self.project_id != p.bezug.projekt_id
-            || self.model_id != d["base"]["modelId"].as_str().unwrap()
-            || self.revision_id != p.bezug.revision
-            || self.snapshot_hash != p.bezug.digest
-            || self.snapshot_hash != d["snapshotHash"]
-            || self.focus.iter().collect::<BTreeSet<_>>().len() != self.focus.len()
-            || self.focus.iter().any(|id| {
-                !d["base"]["objects"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .any(|o| o["id"] == *id)
-            })
+        #[cfg(not(test))]
+        return Err("Testauftrag außerhalb des Tests.".into());
+        #[cfg(test)]
         {
-            return Err("Projekt, Modell, Revision, Snapshot oder Auswahl weichen ab.".into());
+            let d: Value = serde_json::from_str(crate::plan::BEISPIEL).unwrap();
+            if self.project_id != p.bezug.projekt_id
+                || self.model_id != d["base"]["modelId"].as_str().unwrap()
+                || self.revision_id != p.bezug.revision
+                || self.snapshot_hash != p.bezug.digest
+                || self.snapshot_hash != d["snapshotHash"]
+                || self.focus.iter().collect::<BTreeSet<_>>().len() != self.focus.len()
+                || self.focus.iter().any(|id| {
+                    !d["base"]["objects"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|o| o["id"] == *id)
+                })
+            {
+                return Err("Projekt, Modell, Revision, Snapshot oder Auswahl weichen ab.".into());
+            }
+            Ok(())
         }
-        Ok(())
+    }
+    pub fn aktiv(p: &Plan) -> Ergebnis<Self> {
+        p.aktuell()?;
+        let b = &p.bezug;
+        let v = crate::planauftrag::auftrag("cost", &b.projekt_id, &b.revision, &b.digest)?;
+        let a: Self = serde_json::from_value(v).map_err(|e| e.to_string())?;
+        a.pruefen(p)?;
+        Ok(a)
     }
 }
 impl Fach {
     pub fn validieren(&self, p: &Plan) -> Ergebnis<()> {
+        self.pruefe_buch()?;
         if !self.gueltig()
             || self.basis.as_ref().is_some_and(|b| {
                 b.projekt_id != p.bezug.projekt_id || b.beispiel != p.bezug.beispiel
@@ -90,15 +126,36 @@ impl Fach {
             a.pruefen(p)?
         }
         let mut verwendet = BTreeSet::new();
+        let mut objekte = BTreeSet::new();
         for z in &self.positionen {
+            if let Some(id) = &z.objekt {
+                if !objekte.insert((id, &z.einheit)) {
+                    return Err(format!(
+                        "{} · Objekt mehrfach mit derselben Einheit verknüpft.",
+                        z.code
+                    ));
+                }
+            }
+
             if z.waende.iter().any(|id| !verwendet.insert(id)) {
                 return Err("Doppelte Wandzuordnung.".into());
             }
-            if z.objekt
-                .as_ref()
-                .is_some_and(|id| !p.bezug.beispiel || id != "HF-03" || z.code != "03.02")
-            {
-                return Err("Beispielbezug im Projekt.".into());
+            if !p.bezug.beispiel {
+                if z.objekt.is_some() != z.messung.is_some() {
+                    return Err("Objektbezug unvollständig.".into());
+                }
+                if let Some(m) = &z.messung {
+                    let mut test = z.clone();
+                    if m.bezug.projekt_id != p.bezug.projekt_id
+                        || m.bezug.beispiel
+                        || z.objekt.as_ref() != Some(&m.id)
+                        || !z.waende.is_empty()
+                        || test.aktualisieren(p, false)
+                        || (!z.manuell && m.wert.as_deref().unwrap_or_default() != z.c.menge)
+                    {
+                        return Err("Objektbezug oder Menge passt nicht zum PLAN-Stand.".into());
+                    }
+                }
             }
             if z.waende.is_empty() != z.regel.is_none() {
                 return Err("Wandzuordnung fehlt.".into());
@@ -119,19 +176,25 @@ impl Fach {
         }
         Ok(())
     }
-    fn payload(&self, p: &Plan) -> Value {
+    fn payload(&self, p: &Plan, gekoppelt: bool) -> Value {
         let s = self.summe();
         let rows: Vec<_> = self
             .positionen
             .iter()
-            .map(|z| json!({"position":z,"cent":z.werte(&self.stichtag)}))
+            .map(|z| if gekoppelt{
+ json!({"code":z.code,"gewerk":z.gewerk,"position":z.name,"phase":z.phase,"elemente":z.waende,"objekt":z.objekt,"messung":z.messung,"manuell":z.manuell,"aufmass":z.regel,"brutto":z.brutto,"mengeB":z.b.menge,"mengeC":z.c.menge,"einheit":z.einheit,"preisB":z.b.preis,"preisC":z.c.preis,"preisstand":z.c.stand,"gueltigBis":z.c.bis,"cent":z.werte(&self.stichtag)})
+ }else{json!({"position":z,"cent":z.werte(&self.stichtag),"bindungCent":z.bindung().ok()})})
             .collect();
-        json!({"quelle":p.bezug,"basis":self.basis,"fixtureOnly":p.bezug.beispiel,"status":"Entwurf","netto":true,"waehrung":"EUR","stichtag":self.stichtag,"regel":"Netto v1 · Wandachse × Höhe minus Türen und Fenster, auf 0,001 m². Position auf Cent kaufmännisch gerundet. Menge vor Preis.","positionen":rows,"vorlaeufig":!s.offen.is_empty(),"summenCent":s})
+        let mut v = json!({"projekt":p.name,"quelle":p.bezug,"basis":self.basis,"fixtureOnly":p.bezug.beispiel,"status":"Entwurf","netto":true,"waehrung":"EUR","stichtag":self.stichtag,"regel":"Wandachse × Höhe, bei Netto v1 abzüglich Türen und Fenster, auf 0,001 m². Position auf Cent kaufmännisch gerundet. Menge vor Preis.","positionen":rows,"vorlaeufig":!s.offen.is_empty(),"summenCent":s});
+        if !gekoppelt {
+            v["buch"] = json!(self.buch)
+        }
+        v
     }
     fn schluessel(&self, p: &Plan) -> String {
         format!(
             "{:x}",
-            Sha256::digest(json!([self.auftrag, self.payload(p)]).to_string())
+            Sha256::digest(json!([self.auftrag, self.payload(p, true)]).to_string())
         )
     }
     pub fn anwenden(&mut self, p: &Plan) -> Ergebnis<()> {
@@ -156,7 +219,7 @@ impl Fach {
         if self.positionen.is_empty() {
             return Err("Kostenblatt fehlt.".into());
         }
-        let payload = self.payload(p);
+        let payload = self.payload(p, gekoppelt);
         if !gekoppelt {
             return Ok(payload);
         }
@@ -166,6 +229,13 @@ impl Fach {
             .ok_or("Bestätigter PLAN-Auftrag fehlt.")?;
         if !self.uebernommen || self.erledigt.get(&a.operation_id) != Some(&self.schluessel(p)) {
             return Err("Aktuellen Entwurf zuerst über Astra übernehmen.".into());
+        }
+        p.aktuell()?;
+        if !p.bezug.beispiel {
+            if !self.summe().offen.is_empty() {
+                return Err("Vor der Rückgabe offene Positionen klären.".into());
+            }
+            return crate::planauftrag::rueckgabe(&json!(a), &p.bezug.digest, payload);
         }
         let mut result = a.kopf();
         result["payload"] = payload;

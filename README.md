@@ -18,24 +18,20 @@ cd cost
 cargo run --locked
 ```
 
-Der erste Build kann Pakete von crates.io laden. Mit vorhandenem Cargo-Cache lässt sich `--offline` ergänzen. Das Programm startet direkt mit Beispieldaten. Ein weiterer Checkout, ein Server und ein API-Schlüssel sind für diesen Stand entbehrlich.
+Der erste Build kann Pakete von crates.io laden. Mit vorhandenem Cargo-Cache lässt sich `--offline` ergänzen. Das Programm öffnet die Projektanlage. Die Beispieldaten gehören ausschließlich zu den Tests. Für die lokale Kostenplanung ist kein Dienst erforderlich.
 
 ## Ausprobieren
 
-Wähle 03.02 über Strg+K. P27 enthält für HF-03 bereits 440 m². Die Änderung von 400 auf 440 m² zu 180 €/m² erhöht die Prognose um 7.200 € auf 854.200 €. Ändere den Einheitspreis und prüfe, wie sich der Preiseffekt separat auswirkt.
+Lege ein Kostenprojekt mit eigenem Namen an oder öffne eine PLAN-Datei. Gehe zu **Kostenprognose**. Vergib einen Positionscode und wähle **+ Position** oder importiere ein LV. Trage Stichtag, Gewerk, Bezeichnung, Einheiten, Budget, Menge, Preis und Belegdaten ein. Die Ausgangswerte aus B werden für C vorgeschlagen. Ändere anschließend die Menge in C und vergleiche die Auswirkungen unter **Abweichungen**.
 
-**Entwicklungsgrenze**
-
-Die sieben Positionen im Startprojekt enthalten fiktive Nettowerte. Es gibt noch keine angebundene Preisdatenbank, Vertragsfortschreibung oder Abrechnung.
-
-Astra verwendet hier lokale Regeln. Vorschläge lassen sich prüfen, übernehmen und zurücknehmen. Ein KI-Dienst ist noch nicht angebunden. Der [Produktentwurf](docs/Produkt.md) beschreibt den geplanten Ausbau.
+Speichere mit **Strg+S** als neue JSON-Datei. Lokale Projekte lassen sich direkt über **Öffnen → Kostenprojekt / Entwurf** laden. Ein gespeichertes LV lässt sich nachträglich über **Modell anbinden** mit dem ausgewählten PLAN-Stand verbinden. Die lokale Originaldatei bleibt erhalten. Bei modellgebundenen Entwürfen zuerst die zugehörige .kplan öffnen. Zum Weiterarbeiten mit einem bereits fortgeschriebenen Modell dient **Öffnen → Älteren Entwurf fortschreiben**. Die gespeicherte Revision muss in der Kette des geöffneten Modells enthalten sein.
 
 ## Mit einem PLAN-Projekt arbeiten
 
 Ziehe eine .kplan-Datei im Format 2 ins Fenster oder öffne sie über **Strg+O**. Beim Projektwechsel wird der gespeicherte Modellstand geprüft. In der Objektliste kannst du nach Art oder Kennung filtern, im Grundriss das Geschoss wechseln, zoomen und Bauteile auswählen. Unter **Projektstand** findest du „Mengengerüst je Geschoss“. Ein Klick auf den Geschossnamen öffnet die entsprechende Ebene.
 
-- **Strg+K** sucht Bereiche und Bauteile. Pfeiltasten wechseln den Treffer. Eingabe öffnet ihn, Esc führt zurück.
-- **Strg+S** schreibt den Entwurf in eine neue JSON-Datei. Ein bestehender Dateiname wird abgewiesen. Zum Wiederöffnen zuerst denselben PLAN-Stand laden.
+- **Strg+K** sucht Positionen, Gewerke, Bereiche und Bauteile. Pfeiltasten wechseln den Treffer. Eingabe öffnet ihn, Esc führt zurück.
+- **Strg+S** schreibt den Entwurf in eine neue JSON-Datei. Ein bestehender Dateiname wird abgewiesen. Bei Modellbezug zuerst den zugehörigen PLAN-Stand laden.
 - **Strg+Z** und **Strg+Y** nehmen Änderungen zurück oder wiederholen sie. Im Textfeld gilt die lokale Textbearbeitung.
 - **F1** öffnet die Hilfe. Bei schmalem Fenster liegen Auswahl und Astra unter **Details**.
 
@@ -57,12 +53,19 @@ cargo run --locked -- --grat
 
 ## Kostenblatt und Mengenbeleg
 
-1. Öffne ein echtes Projekt und wähle **Kostenprognose → Kostenblatt**. Verwende die Kopfzeile aus [kosten.csv](beispiele/kosten.csv) für deine eigenen Daten. Das Beispielblatt ist für P27 reserviert. CSV in UTF-8 mit Semikolon, ohne Anführungszeichen, maximal 1 MiB und 1.000 Positionen. Spaltennamen und eindeutige Positionscodes sind verbindlich. Prüfe die Zuordnung nach Spaltennamen und bestätige. Ein identischer Import erhält Korrekturen. Für eine andere Budgetbasis das Projekt neu öffnen.
+1. **Kostenblatt** liest UTF-8 mit Semikolon, Komma oder Tabulator und optionalen Anführungszeichen. Maximal 1 MiB und 1.000 Positionen, ein Datensatz pro Zeile. Ordne die Spalten anhand der Vorschau zu. Die [Testdatei](beispiele/kosten.csv) zeigt die Feldnamen. Der Positionscode ist erforderlich und eindeutig. Du kannst unvollständige Angaben im LV ergänzen. Ein erneuter Import derselben Zeilen erhält Korrekturen. Geänderte Zeilen bieten Menge und Preis separat an. Prüfe danach den Vergleich und schließe ihn ab. Fixierte Preise bleiben geschützt.
 2. Trage den Stichtag als JJJJ-MM-TT ein. Budget ist der Nettobetrag je Position in EUR. MengeB hat bis zu drei, PreisB und Budget bis zu zwei Nachkommastellen. Komma oder Punkt ohne Tausendertrennzeichen verwenden. Einheit und Preiseinheit müssen übereinstimmen, etwa beide m². Leere Felder bleiben offen. 0 ist ein gültiger Preis. Prüfe Preisstand, GültigBis und Beleg für C. Der Zeitraum gilt einschließlich beider Grenzen. B bleibt als historische Rechnung erhalten.
 3. Wähle eine m²-Position und öffne **Mengenbeleg und Quelle wählen**. Markiere nur zugehörige Fassadenwände. Netto v1 rechnet je Auswahl mit Achslänge mal Höhe und zieht alle eindeutig zugeordneten rechteckigen Fenster und Türen ab. Prüfe Überlappungen und Sondergeometrien selbst. Es gibt keine automatische Außenwanderkennung. Die Auswahl ersetzt die Blattmenge in C. Eine manuelle Eingabe bleibt als Korrektur erkennbar.
 4. **Abweichungen** zeigt die bisherige Budgetabweichung sowie Mengen- und Preiseffekt. COST rundet jede Position kaufmännisch auf Cent. Der Zwischenbetrag verwendet die neue Menge und den alten Preis. Die Differenzen zu B und C ergeben die beiden Effekte. Bei offenen Positionen sind Spaltensummen vorläufig.
 5. Übernimm C bei Astra oder korrigiere zuvor die Eingaben. **Übernahme zurücknehmen** behält die Vorschau. Strg+Z und Strg+Y führen durch einzelne Bearbeitungsschritte. Sichere den Entwurf vor **Neue Revision**. COST prüft Projektkennung und höhere Standnummer. Nur geänderte Aufmaße werden neu gebildet. Bei Konflikten die eigene Korrektur bestätigen oder die PLAN-Menge wählen. Der Preis bleibt erhalten.
-6. **Export** schreibt eine neue lokale JSON-Datei mit Nettowerten, Quellen, offenen Angaben, Positionen und Summen in Cent. **Auftrag** und **Rückgabe** dienen der [PLAN-Übergabe](docs/Koordination.md). Beim Start ist der Testauftrag bereits geladen. Nach der Übernahme erzeugt die Rückgabe einen lokalen Entwurf. Eine Änderung nach Übernahme benötigt für eine weitere gekoppelte Rückgabe eine neue Vorgangskennung. Reale Dateien liefern noch keine bestätigte Modellkennung, Snapshot-Zuordnung und Rechte. Ihre gekoppelte Rückgabe bleibt gesperrt.
+6. Für **Brutto** entfällt der Öffnungsabzug. Als Einzelobjekt sind Stückzahl (St, Stk oder Stück), Länge (m), Öffnungsfläche (m²) und Wandvolumen ohne Abzug (m³) möglich. Prüfe Maße und Bauteilzuordnung. Fehlende Geometrie kann über einen anderen Mengenbeleg ersetzt werden. Bauphasen werden an der Position eingetragen.
+
+## Budget, Vergaben und Ausgaben
+
+- Unter **Budget und Prognosen** dokumentierst du einen vorliegenden Budgetbeschluss mit Datum, Person und Rolle. Budget und B sind dann gesperrt. Beginne für eine Änderung einen neuen Budgetentwurf. Frühere Beschlüsse und benannte Prognosen bleiben im Projekt gespeichert. Bei gleicher Revision und passender Positionsstruktur kann ein Stand als neue Vorschau dienen.
+- Unter **Aufträge, Nachträge und Rechnungen** erfasst du je Position den zugehörigen Nettoteil eines Belegs. Der Auftrag benötigt eine Nummer und einen Auftragnehmer. Nachträge und Minderungen verändern die Auftragssumme. Rechnungen und Gutschriften verändern das Ist. Die Restbindung je Auftrag beträgt mindestens null. Überhänge werden separat gezeigt. Die Aufstellung dient der Kostenkontrolle. Sie löst keine Buchung, Zahlung oder Freigabe aus.
+- **LV als CSV** liefert C als neue Ausgangswerte für einen weiteren LV-Import. Die zusätzlichen Ergebnisspalten enthalten Centbeträge und offene Angaben. **Export** schreibt den vollständigen internen Vergleich als JSON einschließlich Aufträgen, Belegen und gespeicherten Kostenständen. Für die verlustfreie Weiterarbeit dient **Entwurf sichern** (bis 32 MiB). Jede Ausgabe verwendet einen neuen Dateinamen.
+- **PLAN-Auftrag verknüpfen** bindet nach ausdrücklicher Auswahl den Auftrag aus dem persönlichen PLAN-Register. Die [Anleitung zu PLAN und Astra](docs/Anbindung.md) erklärt die Prüfung und die lokale KI-Konfiguration.
 
 Alte Einpositionsentwürfe sind mit dem neuen Fachinhalt nicht kompatibel. Die bisherigen Bildschirmbilder dokumentieren den früheren Arbeitsplatz.
 

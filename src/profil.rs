@@ -1,7 +1,7 @@
 //! Feste Produktidentität und Einstiegstexte.
 pub const GRUPPE: &str = "Baukosten";
 pub const BEREICH: &str = "Kostenprognose";
-pub const FOKUS: &str = "";
+
 pub const SYMBOL: usize = 22;
 pub const TITEL: &str = "Kostenprognose";
 pub const AUFTRAG: &str = "Wie verändert diese Position die Prognose?";
