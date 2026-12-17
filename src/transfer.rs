@@ -114,6 +114,19 @@ impl Auftrag {
 impl Fach {
     pub fn validieren(&self, p: &Plan) -> Ergebnis<()> {
         self.pruefe_buch()?;
+        for z in self
+            .positionen
+            .iter()
+            .chain(self.buch.staende.iter().flat_map(|s| &s.zeilen))
+        {
+            z.pruefe_preisstaende()?;
+            if z.posten
+                .iter()
+                .any(|b| b.aufwand.is_some() || b.art == crate::projekt::Art::Eigenkosten)
+            {
+                z.bindung()?;
+            }
+        }
         for z in &self.positionen {
             for t in z
                 .offerten
@@ -200,12 +213,13 @@ impl Fach {
             .iter()
             .map(|z| if gekoppelt{
  json!({"code":z.code,"gewerk":z.gewerk,"position":z.name,"phase":z.phase,"elemente":z.waende,"objekt":z.objekt,"messung":z.messung,"manuell":z.manuell,"aufmass":z.regel,"brutto":z.brutto,"mengeB":z.b.menge,"mengeC":z.c.menge,"einheit":z.einheit,"preisB":z.b.preis,"preisC":z.c.preis,"preisstand":z.c.stand,"gueltigBis":z.c.bis,"preisreferenz":z.c.quelle.as_ref().map(|t|t.id()),"bindungCent":z.bindung().ok(),"weitereKosten":z.restkosten,"cent":z.projektwerte(&self.stichtag,&self.region)})
- }else{json!({"position":z,"cent":z.projektwerte(&self.stichtag,&self.region),"bindungCent":z.bindung().ok()})})
+ }else{json!({"position":z,"eigenkalkulation":z.kalkulationsdaten(),"kostenvergleich":z.kostenvergleich(&self.stichtag,&self.region),"cent":z.projektwerte(&self.stichtag,&self.region),"bindungCent":z.bindung().ok()})})
             .collect();
         let mut v = json!({"projekt":p.name,"quelle":p.bezug,"basis":self.basis,"fixtureOnly":p.bezug.beispiel,"status":"Entwurf","netto":true,"waehrung":"EUR","stichtag":self.stichtag,"regel":"Wandachse × Höhe, bei Netto v1 abzüglich Türen und Fenster, auf 0,001 m². Platten netto aus Kontur abzüglich PLAN-Treppenaustritt, Volumen je Schicht mit ungerundeter Nettofläche. Position auf Cent kaufmännisch gerundet. Menge vor Preis.","positionen":rows,"vorlaeufig":!s.offen.is_empty(),"summenCent":s});
         v["region"] = json!(self.region);
         v["prognoseregel"]=json!("Ist und Restbindung bilden die Untergrenze. Ohne Restkosteneingabe gilt der höhere Wert aus Kalkulation und Untergrenze. Sonst Untergrenze plus eingegebene Restkosten.");
         if !gekoppelt {
+            v["kontrolle"] = json!(self.kontrolle());
             v["mengenwechsel"] = json!(self.wechsel);
             v["status"] = json!(if self.buch.geprueft.is_some() {
                 "geprüft"

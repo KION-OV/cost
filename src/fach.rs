@@ -52,6 +52,12 @@ pub struct Aufmass {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)]
 #[serde(default)]
 pub struct Position {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub varianten: Vec<crate::einheitspreis::Variante>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub preisstaende: Vec<crate::einheitspreis::Version>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub restgrund: String,
     pub offerten: Vec<crate::kalkulation::Tarif>,
     pub restkosten: String,
     pub import_verlauf: Vec<String>,
@@ -267,13 +273,14 @@ impl Position {
     pub fn projektwerte(&self, tag: &str, region: &str) -> Werte {
         let mut w = self.werte(tag);
         if let Some(t) = &self.c.quelle {
-            if t.region != region || !t.angebotsbasis_passt(self) {
+            if t.region != region || !t.angebotsbasis_passt(self) || self.eigenpreis_fremd() {
                 w.c = None;
                 w.preis = None;
                 w.kalkuliert = None;
                 w.auftragseffekt = None;
-                w.offen
-                    .push("Preisregion oder Angebotsbasis geändert. Preis neu prüfen.".into());
+                w.offen.push(
+                    "Preisregion, Leistung oder Angebotsbasis geändert. Preis neu prüfen.".into(),
+                );
             }
         }
         w
@@ -387,7 +394,8 @@ impl Position {
             let gebunden = b.ist + b.rest;
             let c = if self.posten.is_empty() {
                 if !self.restkosten.is_empty() {
-                    w.offen.push("Restkosten ohne Auftrag prüfen.".into())
+                    w.offen
+                        .push("Restkosten ohne Auftrag oder Eigenkostenbeleg prüfen.".into())
                 }
                 k
             } else if self.restkosten.trim().is_empty() {

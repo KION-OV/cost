@@ -434,7 +434,7 @@ pub(crate) mod tests {
         }
         json!({"book":{"meta":{"project":"Leseprobe","uid":"LOCAL-1","revision":"D"},"house":{"active":0,"datum":{"ground":1,"offset":0.4},"levels":[{"clear":3.0,"plate":platte},{"clear":2.7,"plate":platte}],"roof":dach,"stairs":[{"lower":0,"start":{"x":2.0,"y":2.0},"end":{"x":6.0,"y":2.0},"width":1.0,"rises":17,"covered":4,"margin":0.05}]}},"levels":[[1],[]],"other":other})
     }
-    fn daten(k: &Value) -> Result<Bestand, String> {
+    pub fn daten(k: &Value) -> Result<Bestand, String> {
         lesen(
             &serde_json::from_value(k["book"]["house"].clone()).unwrap(),
             &serde_json::from_value::<Vec<Eintrag>>(k["other"].clone()).unwrap(),

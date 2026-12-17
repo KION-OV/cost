@@ -120,3 +120,23 @@ Die Zuordnung folgt dem dauerhaften PLAN-Token aus dem Projektkopf. Ohne eindeut
 ## Mit Astra sprechen
 
 Unter **Gespräch mit Astra** den lokalen Offline-Betrieb bestätigen und das Anliegen in eigenen Worten eingeben. **Astra fragen** ordnet die Leistung zu und zeigt die Vorschau. Antworten auf Rückfragen und Korrekturen gehören in dasselbe Feld. Die [Anleitung](docs/Anbindung.md) beschreibt den begrenzten Gesprächskontext und die unterstützten Änderungen.
+
+## Eigene Einheitspreise und Kostenkontrolle
+
+1. Stelle Region und Stichtag ein. Wähle im LV die Leistung und prüfe Mengeneinheit, Preiseinheit und EUR. Öffne **Eigene Einheitspreise → Neue Kalkulation**. Gib Variantenname, Begründung, Preisstand, Gültigkeit und die Bezugsmenge in der LV-Einheit an.
+2. Erfasse Material, Personalzeit, Gerät und Fremdleistungen für die ganze Bezugsmenge. Jede Zeile benötigt eine Bezeichnung, eine positive Menge, die Aufwandseinheit, den Nettosatz und die Herkunft. Menge und Satz erlauben bis zu vier Nachkommastellen. Bei Personal sind h und min zulässig. Minuten werden bei Personal und Gerät zum Stundensatz gerechnet. Bei anderen Einheiten gilt der Satz je eingegebener Einheit. Bei einem tatsächlich kostenlosen Ansatz ausdrücklich 0 eintragen.
+3. Ergänze bei Bedarf Zuschläge. Wähle als Basis eine Kostenart, alle Einzelkosten oder die Zwischensumme einschließlich vorangehender Zuschläge. Die Reihenfolge lässt sich ändern. Prüfe, welche Zuschläge in den eingegebenen Sätzen bereits enthalten sind.
+4. Vergleiche Arbeitsvarianten mit der aktuellen Prognose. Auch unfertige Varianten bleiben beim Sichern des Entwurfs erhalten. **Preisstand sichern und in C einsetzen** legt eine unveränderliche Kopie im Kostenentwurf ab. Bei ungesperrter Basis lässt sich der Eigenpreis zusätzlich ausdrücklich für B übernehmen. Die Menge B bleibt dabei erhalten. Speichere den Entwurf auf der Festplatte über **Strg+S**.
+5. Mit **Als neue Variante fortschreiben** übernimmst du den Aufbau eines früheren Stands. Gib Datum, Gültigkeit und Änderungsgrund neu ein. Neue PLAN-Mengen wirken auf den Positionsbetrag. Der eingesetzte Einheitspreis bleibt bis zum bewussten Wechsel erhalten.
+
+### Rechenweg
+
+COST berechnet jede Zeile als Aufwand mal Satz, bei Minuten zusätzlich geteilt durch 60. Es rundet jede Zeile und jeden Zuschlag kaufmännisch auf Cent. Die Summe wird durch die Bezugsmenge geteilt und zum Einheitspreis auf Cent gerundet. Der Positionsbetrag ist die aktuelle Menge mal gerundetem Einheitspreis, erneut auf Cent gerundet. Bei einem positiven Zeilenwert unter einem halben Cent die Bezugsmenge samt Aufwand vergrößern. Kostenansätze skalieren proportional mit der Menge. Mengenunabhängige Pauschalen gehören in eigene LV-Positionen.
+
+### Soll, Ist und Restkosten
+
+Das Soll ist Prognose B. Unter **Aufträge, Nachträge, Rechnungen und Eigenkosten** kannst du eigene Kosten direkt als Nettobetrag oder aus tatsächlicher Menge und Satz erfassen. Belegnummer, Datum und Leistung oder Kostenstelle sind erforderlich. Eigene Belege erhöhen das Ist zusätzlich zu Rechnungen abzüglich Gutschriften. Erfasse denselben Aufwand nur einmal. COST gleicht unterschiedliche Belege nicht automatisch miteinander ab.
+
+Die gesamten Restkosten sind C abzüglich Ist. Sie enthalten die Restbindung. Das Feld **Weitere Restkosten** ergänzt ausschließlich die noch nicht gebundenen Beträge. Halte die Begründung neben dem Betrag fest. Eine leere Eingabe verwendet bei vorhandenen Belegen den höheren Betrag aus Kalkulation und Ist plus Restbindung. Die Kostenkontrolle weist eine Gesamtsumme nur bei vollständig berechenbarer Spalte aus.
+
+Der interne HTML-Bericht zeigt die Rechnung und die Belege. Der interne JSON-Export enthält auch die Einzelwerte in Cent, Preisversionen und Arbeitsvarianten. Im LV-CSV stehen Restkosten und Begründungen. Die PLAN-Rückgabe enthält den Preis und seine Referenz ohne interne Kalkulationsblätter.

@@ -381,12 +381,20 @@ pub fn bericht(p: &Plan, f: &Fach) -> Ergebnis<String> {
         &s,
     ));
     out.push_str("</tbody></table><p>Pro Position auf Cent gerundet. Zuerst Menge zum bisherigen Preis, danach Preis zur neuen Menge. C deckt mindestens Ist und Restbindung. Offene Werte fehlen in der jeweiligen Teilsumme.</p>");
+    out.push_str(&format!("<p>{}</p>", html(&f.kontrolle().text())));
     for msg in &s.offen {
         out.push_str(&format!("<p><strong>{}</strong></p>", html(msg)))
     }
     for z in &f.positionen {
         let w = z.projektwerte(&f.stichtag, &f.region);
         out.push_str(&format!("<section><h2>{} · {} · {}</h2><p>B {} {} × {} EUR · C {} {} × {} EUR = {} · Prognose {}</p><p>Menge {} · LV {} / {} · Preis {} · {} bis {}</p>",html(&z.code),html(&z.gewerk),html(&z.name),html(&z.b.menge),html(&z.einheit),html(&z.b.preis),html(&z.c.menge),html(&z.einheit),html(&z.c.preis),euro(w.kalkuliert),euro(w.c),html(&z.quelle()),html(&z.datei),z.zeile,html(&z.c.beleg),html(&z.c.stand),html(&z.c.bis)));
+        out.push_str(&format!(
+            "<p>{}</p>",
+            html(&z.kostenvergleich(&f.stichtag, &f.region))
+        ));
+        for zeile in z.preisbericht() {
+            out.push_str(&format!("<p>{}</p>", html(&zeile)));
+        }
         if let Some(t) = &z.c.quelle {
             out.push_str(&format!(
                 "<p>{} · {} · {} · {}</p>",
@@ -441,7 +449,7 @@ pub fn bericht(p: &Plan, f: &Fach) -> Ergebnis<String> {
         }
         if let Ok(b) = z.bindung() {
             out.push_str(&format!(
-                "<p>Ist {} · Restbindung {} · noch zu vergeben {}</p>",
+                "<p>Ist {} · Restbindung {} · weitere Restkosten {}</p>",
                 euro(Some(b.ist)),
                 euro(Some(b.rest)),
                 if z.restkosten.is_empty() {

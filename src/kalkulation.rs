@@ -254,6 +254,7 @@ impl Position {
             .ok_or("Auftragsmenge und Betrag prüfen.")?;
         let mut neu = self.clone();
         neu.posten.push(Posten {
+            aufwand: None,
             art: Art::Auftrag,
             nummer: nummer.trim().to_owned(),
             auftrag: String::new(),

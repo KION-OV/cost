@@ -20,9 +20,12 @@ pub enum Art {
     Minderung,
     Rechnung,
     Gutschrift,
+    Eigenkosten,
 }
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Posten {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aufwand: Option<crate::einheitspreis::Aufwand>,
     #[serde(default)]
     pub angebot: Option<crate::kalkulation::Tarif>,
     #[serde(default)]
@@ -43,6 +46,7 @@ pub struct Bindung {
 }
 impl Position {
     pub fn bindung(&self) -> Ergebnis<Bindung> {
+        let mut eigen = 0;
         let mut ids = std::collections::BTreeSet::new();
         let mut orders = std::collections::BTreeMap::new();
         let mut auftragstage = std::collections::BTreeMap::new();
@@ -53,6 +57,11 @@ impl Position {
                 || !ids.insert((x.art as u8, x.nummer.trim()))
             {
                 return Err("Datum oder eindeutige Belegnummer prüfen.".into());
+            }
+            if let Some(a) = &x.aufwand {
+                if x.art != Art::Eigenkosten || a.cent()? != n {
+                    return Err("Eigenkostensatz und Belegbetrag stimmen nicht überein.".into());
+                }
             }
             if let Some(t) = &x.angebot {
                 if !self.offerten.contains(t)
@@ -70,7 +79,12 @@ impl Position {
                     return Err("Auftrag und Angebotsbeleg stimmen nicht überein.".into());
                 }
             }
-            if x.art == Art::Auftrag {
+            if x.art == Art::Eigenkosten {
+                if x.firma.trim().is_empty() || !x.auftrag.is_empty() {
+                    return Err("Eigenkosten mit Leistung und ohne Auftragsnummer erfassen.".into());
+                }
+                eigen += n;
+            } else if x.art == Art::Auftrag {
                 if x.firma.trim().is_empty() {
                     return Err("Auftragnehmer fehlt.".into());
                 }
@@ -95,7 +109,10 @@ impl Position {
                 }
             }
         }
-        let mut b = Bindung::default();
+        let mut b = Bindung {
+            ist: eigen,
+            ..Default::default()
+        };
         for (s, i) in orders.values() {
             b.vergeben += s;
             b.ist += i;
@@ -282,7 +299,7 @@ impl Editor {
  });
  }
  if let Some(j)=laden{let s=&f.buch.staende[j];f.stichtag=s.tag.clone();for (z,a) in f.positionen.iter_mut().zip(&s.zeilen){
- z.restkosten=a.restkosten.clone();z.c=a.c.clone();z.waende=a.waende.clone();z.regel=a.regel.clone();z.brutto=a.brutto;z.objekt=a.objekt.clone();z.messung=a.messung.clone();z.manuell=a.manuell;z.mengenbeleg=a.mengenbeleg.clone();z.konflikt=a.konflikt;z.preisfix|=a.preisfix;
+ z.restgrund=a.restgrund.clone();z.restkosten=a.restkosten.clone();for v in &a.preisstaende{if !z.preisstaende.contains(v){z.preisstaende.push(v.clone())}}z.c=a.c.clone();z.waende=a.waende.clone();z.regel=a.regel.clone();z.brutto=a.brutto;z.objekt=a.objekt.clone();z.messung=a.messung.clone();z.manuell=a.manuell;z.mengenbeleg=a.mengenbeleg.clone();z.konflikt=a.konflikt;z.preisfix|=a.preisfix;
  }}
  });
         ui.collapsing("Vergabe und Ist-Kosten · EUR netto", |ui| {
@@ -295,7 +312,7 @@ impl Editor {
                     total.ueberhang += b.ueberhang;
                     if !z.posten.is_empty() {
                         ui.label(format!(
-                            "{} · {} vergeben · {} abgerechnet · {} offen",
+                            "{} · {} vergeben · {} Ist · {} Restbindung",
                             z.code,
                             euro(Some(b.vergeben)),
                             euro(Some(b.ist)),
@@ -439,8 +456,8 @@ impl Editor {
             });
         }
         ui.checkbox(&mut z.preisfix, "Preis C fixieren");
-        ui.collapsing("Aufträge, Nachträge und Rechnungen", |ui| {
-            ui.label("Je Position nur den zugehörigen Nettoteil eines Belegs erfassen.");
+        ui.collapsing("Aufträge, Nachträge, Rechnungen und Eigenkosten", |ui| {
+            ui.label("Je Position nur den zugehörigen Nettoteil eines Belegs erfassen. Eigenkosten zählen direkt zum Ist. Bereits abgerechnete Leistungen hier kein zweites Mal erfassen.");
             let mut remove = None;
             for (j, x) in z.posten.iter().enumerate() {
                 ui.horizontal_wrapped(|ui| {
@@ -448,6 +465,7 @@ impl Editor {
                         "{:?} {} · {} · {} · {} · {} €",
                         x.art, x.nummer, x.auftrag, x.firma, x.datum, x.betrag
                     ));
+                    if let Some(a)=&x.aufwand{ui.label(a.ist_text());}
                     if ui.small_button("Korrigieren").clicked() {
                         self.beleg = x.clone();
                         self.edit = Some(j)
@@ -489,20 +507,33 @@ impl Editor {
                     Art::Nachtrag,
                     Art::Minderung,
                     Art::Rechnung,
-                    Art::Gutschrift,
+                    Art::Gutschrift,Art::Eigenkosten,
                 ] {
-                    ui.selectable_value(&mut b.art, a, format!("{a:?}"));
+                    if ui.selectable_value(&mut b.art, a, format!("{a:?}")).changed(){
+ b.auftrag.clear();b.firma.clear();if b.aufwand.take().is_some(){b.betrag.clear()}
+ }
                 }
             });
             Grid::new(("auftrag", i)).show(ui, |ui| {
                 field(ui, "Nummer", &mut b.nummer);
-                if b.art == Art::Auftrag {
+                if b.art==Art::Eigenkosten{
+ field(ui,"Leistung / Kostenstelle",&mut b.firma);
+ }else if b.art == Art::Auftrag {
                     field(ui, "Auftragnehmer", &mut b.firma);
                 } else {
                     field(ui, "Zu Auftrag Nr.", &mut b.auftrag);
                 }
                 field(ui, "Datum", &mut b.datum);
-                field(ui, "Betrag netto", &mut b.betrag);
+                if b.art==Art::Eigenkosten{
+ let mut rechnen=b.aufwand.is_some();
+ if ui.checkbox(&mut rechnen,"Aus Ist-Menge und Satz berechnen").changed(){b.betrag.clear();b.aufwand=rechnen.then(crate::einheitspreis::Aufwand::ist_neu)}
+ ui.end_row();
+ }
+ if let Some(a)=&mut b.aufwand{
+ a.ist_eingabe(ui);
+ match a.cent(){Ok(n)=>{b.betrag=crate::kalkulation::geld(n);ui.label("Betrag netto");ui.label(euro(Some(n)));},Err(e)=>{b.betrag.clear();ui.colored_label(WARNUNG,e);}}
+ ui.end_row();
+ }else{field(ui, "Betrag netto", &mut b.betrag);}
             });
             if self.edit.is_some() && ui.button("Korrektur abbrechen").clicked() {
                 self.edit = None;
@@ -570,6 +601,7 @@ mod tests {
         ] {
             z.posten.push(Posten {
                 angebot: None,
+                aufwand: None,
                 menge: String::new(),
                 art,
                 nummer: nummer.into(),

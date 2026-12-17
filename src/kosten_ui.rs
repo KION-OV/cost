@@ -112,6 +112,7 @@ impl Ansicht {
                 ),
             ],
         );
+        ui.label(f.kontrolle().text());
         if self.verlauf {
             band(ui, "Vom Budget zur Prognose · netto");
             if komplett {
@@ -226,6 +227,7 @@ impl Ansicht {
             return Ok(());
         }
         self.vergleich.zeigen(ui, f, i);
+        crate::einheitspreis::zeigen(ui, f, i);
         let belegt: std::collections::BTreeSet<_> = f
             .positionen
             .iter()
@@ -275,9 +277,10 @@ impl Ansicht {
                     euro(w.auftragseffekt)
                 ));
             }
-            ui.label("Leer bedeutet mindestens Ist plus Restbindung. Bei vollständiger Vergabe 0 eingeben, sonst den noch nicht beauftragten Nettobetrag.");
+            ui.label("Leer lässt die Kalkulation als Untergrenze bestehen. 0 bedeutet keine weiteren Kosten über Ist und Restbindung hinaus.");
             Grid::new(("rest", i)).show(ui, |ui| {
-                feld(ui, "Noch zu vergeben (€)", &mut z.restkosten);
+                feld(ui, "Weitere Restkosten (€)", &mut z.restkosten);
+                feld(ui, "Begründung", &mut z.restgrund);
             });
         }
         if let Some(t) = &z.c.quelle {
