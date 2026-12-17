@@ -11,7 +11,7 @@ pub struct Blatt {
     map: [Option<usize>; 12],
     hash: String,
 }
-fn felder(line: &str, trenner: char) -> Ergebnis<Vec<String>> {
+pub(crate) fn felder(line: &str, trenner: char) -> Ergebnis<Vec<String>> {
     let mut out = vec![];
     let mut s = String::new();
     let mut quoted = false;

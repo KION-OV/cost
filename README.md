@@ -51,6 +51,17 @@ cargo run --locked -- --grat
 
 `--check` gibt lokal eine JSON-Zusammenfassung aus. Bei echten Projekten kann sie Projektangaben enthalten. Für Screenshots einen freien Dateinamen wählen. `--grat` zeigt den App-Rahmen ohne zweite Wortmarke. Eine Integration in die Systemleiste wird dadurch nicht simuliert.
 
+## Richtpreise aus Südtirol
+
+Öffne in der **Kostenprognose** den Bereich **Richtpreise · Südtirol 2026**. Beim ersten Einsatz auf einem neuen Rechner kannst du die [amtliche Positionsdatei der Autonomen Provinz Bozen](https://contratti-pubblici.provincia.bz.it/de/informationssystem-offentliche-vertraege/richtpreisverzeichnis-2026) mit curl laden. Es werden nur die öffentlichen Daten angefordert. Nach dem Download funktioniert der Katalog offline. Der Rohbestand wird getrennt vom Projekt im persönlichen Datenordner gehalten.
+
+Suche nach Code oder mehreren Begriffen. Grenze die Liste nach Kapitel, LV-Einheit, Mindestumweltkriterien (MUK) oder vorhandenen Werten ein. Prüfe Hauptposition und Leistungstext. Ein Elementarpreis für Material kann andere Leistungen ausschließen als eine vollständige Lieferung mit Einbau.
+
+- **Als LV-Position anlegen** übernimmt den amtlichen Code, die Einheit, eine Kurzbezeichnung und, falls vorhanden, den Nettopreis für B und C. Ergänze Menge, Budget und Projektstichtag. Fehlende Preise erfordern einen eigenen Beleg.
+- **Preis für … in C einsetzen** ändert ausschließlich den Preisansatz der ausgewählten Position. Bestehende Mengen, Budget, B und Preisfixierungen bleiben geschützt. Die Auswahl der passenden Leistung liegt bei der bearbeitenden Person. Strg+Z nimmt die Übernahme zurück.
+- Die Ausgabe enthält 21.681 eindeutige Codes in 41 Kapiteln. Bei 5.520 fehlt ein Preis. Von 16.161 Werten sind sieben Prozentansätze. Diese lassen sich recherchieren und müssen gesondert kalkuliert werden.
+- Verwendet wird die Spalte **Preis** ohne MwSt. Allgemeine Spesen und Unternehmensgewinn werden nicht erneut addiert. Als Preisstand verwendet COST das Veröffentlichungsdatum im Amtsblatt am 30.06.2026 und als reguläres Ende den 31.12.2026. Sonderfälle der Übergangsfrist laut AOV-Rundschreiben 2/2026 sind projektbezogen zu prüfen. Katalogwerte sind regionale Richtwerte.
+
 ## Kostenblatt und Mengenbeleg
 
 1. **Kostenblatt** liest UTF-8 mit Semikolon, Komma oder Tabulator und optionalen Anführungszeichen. Maximal 1 MiB und 1.000 Positionen, ein Datensatz pro Zeile. Ordne die Spalten anhand der Vorschau zu. Die [Testdatei](beispiele/kosten.csv) zeigt die Feldnamen. Der Positionscode ist erforderlich und eindeutig. Du kannst unvollständige Angaben im LV ergänzen. Ein erneuter Import derselben Zeilen erhält Korrekturen. Geänderte Zeilen bieten Menge und Preis separat an. Prüfe danach den Vergleich und schließe ihn ab. Fixierte Preise bleiben geschützt.

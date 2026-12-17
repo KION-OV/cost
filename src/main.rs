@@ -14,6 +14,7 @@ mod plan;
 mod planauftrag;
 mod profil;
 mod projekt;
+mod richtpreise;
 mod transfer;
 
 use eframe::egui;

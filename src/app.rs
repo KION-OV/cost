@@ -83,6 +83,7 @@ pub struct App {
     letzte: Seite,
     plan: Plan,
     ki: crate::astra::Astra,
+    katalog: crate::richtpreise::Katalog,
     projektname: String,
     kosten: crate::kosten_ui::Ansicht,
     stand: Stand,
@@ -100,7 +101,7 @@ pub struct App {
     pub capture: Option<PathBuf>,
     frame: u32,
 }
-fn einstellung() -> Option<PathBuf> {
+pub(crate) fn einstellung() -> Option<PathBuf> {
     let dir = if cfg!(windows) {
         std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
     } else {
@@ -147,6 +148,7 @@ impl App {
             schmal: false,
             plan: p,
             ki: Default::default(),
+            katalog: Default::default(),
             projektname: String::new(),
             kosten: crate::kosten_ui::Ansicht::neu(&stand.fach),
             stand: stand.clone(),
@@ -1264,6 +1266,10 @@ impl App {
             }
         }
         let alt = self.stand.clone();
+        if self.kosten.import.is_none() {
+            self.katalog
+                .zeigen(ui, &mut self.stand.fach, &self.plan, &mut self.kosten.index);
+        }
         if let Err(e) = self.kosten.zeigen(ui, &mut self.stand.fach, &self.plan) {
             self.kosten.import = None;
             self.melden(e, true)
