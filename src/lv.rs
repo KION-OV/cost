@@ -220,7 +220,7 @@ pub fn csv(f: &Fach, path: &Path) -> Ergebnis<()> {
         return Err("LV und neuen CSV-Dateinamen wählen.".into());
     }
     let mut text = format!(
-        "\u{feff}{};BudgetCent;PrognoseBCent;PrognoseCCent;Offen;Phase;Mengenbeleg;Status;Region;KalkulationCent;AuftragseffektCent;IstCent;RestbindungCent;WeitereKostenEUR;Preisreferenz;RestkostenCent;RestkostenGrund;Kalkulationsgrund\r\n",
+        "\u{feff}{};BudgetCent;PrognoseBCent;PrognoseCCent;Offen;Phase;Mengenbeleg;Status;Region;KalkulationCent;AuftragseffektCent;IstCent;RestbindungCent;WeitereKostenEUR;Preisreferenz;RestkostenCent;RestkostenGrund;Kalkulationsgrund;EinbehaltCent;ZahlungenCent;ZahlungOffenCent\r\n",
         KOPF.join(";")
     );
     let status = if f.summe().offen.is_empty() {
@@ -266,6 +266,7 @@ pub fn csv(f: &Fach, path: &Path) -> Ergebnis<()> {
             z.restgrund.clone(),
             z.preisgrund(),
         ]);
+        row.extend(z.zahlungen()?.map(|n| n.to_string()));
         if row.iter().any(|s| {
             (s.trim_start().starts_with(['=', '+', '-', '@']) && s.parse::<i64>().is_err())
                 || s.contains(['\n', '\r'])

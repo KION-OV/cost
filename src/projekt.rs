@@ -39,6 +39,8 @@ pub struct Posten {
 }
 #[derive(Clone, Debug, Default, Serialize, PartialEq)]
 pub struct Bindung {
+    #[serde(skip)]
+    pub abgeschlossen: bool,
     pub vergeben: i64,
     pub ist: i64,
     pub rest: i64,
@@ -113,10 +115,20 @@ impl Position {
             ist: eigen,
             ..Default::default()
         };
-        for (s, i) in orders.values() {
+        let journal = self.abrechnungen()?;
+        b.abgeschlossen = !orders.is_empty()
+            && orders
+                .keys()
+                .all(|nr| journal.get(*nr).is_some_and(|s| s.schluss));
+        for (nr, (s, i)) in &orders {
+            let stand = journal.get(*nr);
+            let s = stand.map_or(*s, |v| v.soll);
+            let i = stand.map_or(*i, |v| v.ist);
             b.vergeben += s;
             b.ist += i;
-            b.rest += (s - i).max(0);
+            if !stand.is_some_and(|v| v.schluss) {
+                b.rest += (s - i).max(0);
+            }
             b.ueberhang += (i - s).max(0)
         }
         Ok(b)
@@ -303,6 +315,16 @@ impl Editor {
  }}
  });
         ui.collapsing("Vergabe und Ist-Kosten · EUR netto", |ui| {
+            match f.rechnungssummen() {
+                Ok(rows) => {
+                    for r in rows {
+                        ui.label(r.text());
+                    }
+                }
+                Err(e) => {
+                    ui.colored_label(WARNUNG, e);
+                }
+            }
             let mut total = Bindung::default();
             for z in &f.positionen {
                 if let Ok(b) = z.bindung() {
@@ -358,13 +380,21 @@ impl Editor {
                 if !fix {
                     field(ui, "Gewerk", &mut z.gewerk);
                     field(ui, "Bezeichnung", &mut z.name);
-                    field(ui, "Währung", &mut z.waehrung);
-                    if field(ui, "Mengeneinheit", &mut z.einheit)
-                        && (z.objekt.is_some() || !z.waende.is_empty())
-                    {
-                        z.loesen();
+                    if !z.journal_vorhanden() {
+                        field(ui, "Währung", &mut z.waehrung);
                     }
-                    field(ui, "Preiseinheit", &mut z.preiseinheit);
+                    if !z.journal_vorhanden() {
+                        if field(ui, "Mengeneinheit", &mut z.einheit)
+                            && (z.objekt.is_some() || !z.waende.is_empty())
+                        {
+                            z.loesen();
+                        }
+                        field(ui, "Preiseinheit", &mut z.preiseinheit);
+                    } else {
+                        ui.label("Abrechnungseinheit");
+                        ui.label(&z.einheit);
+                        ui.end_row();
+                    }
                     field(ui, "Budget netto", &mut z.budget);
                     let vorher = z.b.clone();
                     field(ui, "Menge B", &mut z.b.menge);
@@ -392,7 +422,7 @@ impl Editor {
                     }
                 }
             });
-            if !fix && z.posten.is_empty() {
+            if !fix && z.posten.is_empty() && z.abrechnung.leer() {
                 ui.checkbox(&mut self.loeschen, "Position entfernen");
                 entfernen = self.loeschen && ui.button("Entfernen bestätigen").clicked();
             }

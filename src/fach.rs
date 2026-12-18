@@ -34,6 +34,8 @@ pub struct Ansatz {
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Mass {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub form: Option<String>,
     pub id: String,
     pub wand: Option<String>,
     pub geschoss: usize,
@@ -52,6 +54,8 @@ pub struct Aufmass {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)]
 #[serde(default)]
 pub struct Position {
+    #[serde(skip_serializing_if = "crate::abrechnung::Akte::leer")]
+    pub abrechnung: crate::abrechnung::Akte,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub varianten: Vec<crate::einheitspreis::Variante>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -156,6 +160,8 @@ pub fn betrag(q: i64, r: i64) -> Option<i64> {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Messung {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub form: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub platte: Option<crate::platten::Platte>,
     pub bezug: Bezug,
     pub id: String,
@@ -174,6 +180,7 @@ impl Messung {
             einheit: einheit.into(),
             wert: None,
             platte: None,
+            form: None,
         };
         if let Some(t) = p.platte(id) {
             m.art = t.art.clone();
@@ -182,7 +189,11 @@ impl Messung {
             m.platte = Some(t.clone());
         } else if let Some(i) = p.index(id) {
             let v = &p.teile[i];
-            m.art = v.art.clone();
+            m.form = v.form.as_ref().map(|g| g.pruefwert.clone());
+            m.art = v
+                .form
+                .as_ref()
+                .map_or_else(|| v.art.clone(), |g| g.hinweis.clone());
             m.geschoss = v.geschoss;
             let x = match einheit {
                 "Stk" | "St" | "Stück" => 1.,
@@ -192,9 +203,10 @@ impl Messung {
                 "m²" if matches!(v.art.as_str(), "Fenster" | "Tür") && v.hoehe > 0. => {
                     v.laenge() * v.hoehe
                 }
-                "m³" if v.art == "Wand" && v.hoehe > 0. && v.dicke > 0. => {
-                    v.laenge() * v.hoehe * v.dicke
-                }
+                "m³" if v.art == "Wand" && v.hoehe > 0. && v.dicke > 0. => v
+                    .form
+                    .as_ref()
+                    .map_or(v.laenge() * v.hoehe * v.dicke, |g| g.volumen.unwrap_or(0.)),
                 _ => 0.,
             };
             if x > 0. {
@@ -210,6 +222,11 @@ impl Position {
         if !wahl {
             if let Some(alt) = &self.messung {
                 neu.bezug = alt.bezug.clone();
+                if let (Some(v), Some(a)) = (&mut neu.platte, &alt.platte) {
+                    if a.grenzen.is_none() {
+                        v.grenzen = None
+                    }
+                }
                 if *alt == neu {
                     return false;
                 }
@@ -297,6 +314,30 @@ impl Position {
             w.offen.push("Neues Blatt prüfen".into())
         }
         let bindung = self.bindung();
+        let mut nachlauf = false;
+        if self.abrechnung.entwurf.is_some() {
+            w.offen.push("Abrechnungsentwurf prüfen.".into())
+        }
+        if self.journal_vorhanden() {
+            if let Ok(m) = self.abrechnungen() {
+                for (nr, s) in m {
+                    if s.nachlauf && self.restkosten.trim().is_empty() {
+                        nachlauf = true;
+                        w.offen.push(format!("Auftrag {nr} · Mengenbezug nach Schlussrechnung geändert. Weitere Restkosten oder ausdrücklich 0 mit Begründung angeben."))
+                    }
+                    if s.schluss
+                        && (s.aufmass_cent != s.ist || s.aufmass_milli != s.abgerechnet_milli)
+                    {
+                        w.offen.push(format!(
+                            "Auftrag {nr} · Aufmaß nach Schlussstand korrigieren."
+                        ))
+                    }
+                    if s.offen() < 0 {
+                        w.offen.push(format!("Auftrag {nr} · Überzahlung prüfen."))
+                    }
+                }
+            }
+        }
         if let Err(e) = &bindung {
             w.offen.push(e.clone())
         }
@@ -310,7 +351,7 @@ impl Position {
                 .push("Preisquelle und Bezugseinheit passen nicht.".into());
             return w;
         }
-        if !self.posten.is_empty() && self.posten.iter().any(|b| b.datum.as_str() > tag) {
+        if self.nach_stichtag(tag) {
             w.offen
                 .push("Beleg liegt nach dem Prognosestichtag.".into())
         }
@@ -386,7 +427,7 @@ impl Position {
             w.offen.push("Zwischenbetrag zu groß".into())
         }
         w.kalkuliert = w.c;
-        if bindung.is_err() || self.posten.iter().any(|b| b.datum.as_str() > tag) {
+        if nachlauf || bindung.is_err() || self.nach_stichtag(tag) {
             w.c = None;
             return w;
         }
@@ -399,7 +440,11 @@ impl Position {
                 }
                 k
             } else if self.restkosten.trim().is_empty() {
-                gebunden.max(k)
+                if b.abgeschlossen {
+                    gebunden
+                } else {
+                    gebunden.max(k)
+                }
             } else if let Some(r) = dezimal(&self.restkosten, 2) {
                 gebunden + r
             } else {
@@ -428,11 +473,12 @@ impl Position {
                 && v.bezug.as_ref().is_some_and(|id| self.waende.contains(id));
             if abzug || (v.art == "Wand" && self.waende.contains(&v.token)) {
                 teile.push(Mass {
+                    form: v.form.as_ref().map(|g| g.pruefwert.clone()),
                     id: v.token.clone(),
                     wand: v.bezug.clone(),
                     geschoss: v.geschoss,
                     breite: v.laenge(),
-                    hoehe: v.hoehe,
+                    hoehe: v.form.as_ref().map_or(v.hoehe, |g| g.hoehe.unwrap_or(0.)),
                     abzug,
                 });
             }
@@ -498,6 +544,14 @@ impl Position {
                 if self.brutto { "Brutto" } else { "Netto" }
             )
         } else if let Some(id) = &self.objekt {
+            if self
+                .messung
+                .as_ref()
+                .and_then(|m| m.platte.as_ref())
+                .is_some_and(|t| t.mehrschichtig())
+            {
+                return format!("PLAN · lokaler Schichtbezug {id}");
+            }
             format!("PLAN · {id}")
         } else {
             format!("{} · Zeile {}", self.datei, self.zeile)
@@ -592,12 +646,43 @@ impl Fach {
         }
         count
     }
+    pub fn deckenkonflikte(&self) -> BTreeSet<String> {
+        let gruppen: Vec<_> = self
+            .positionen
+            .iter()
+            .filter_map(|z| z.messung.as_ref()?.platte.as_ref().map(|t| (z, t)))
+            .collect();
+        let mut konflikt = BTreeSet::new();
+        for (i, (a, t)) in gruppen.iter().enumerate() {
+            for (b, u) in &gruppen[..i] {
+                if t.kollidiert(u) {
+                    konflikt.insert(a.code.clone());
+                    konflikt.insert(b.code.clone());
+                }
+            }
+        }
+        konflikt
+    }
     pub fn summe(&self) -> Werte {
+        let konflikte = self.deckenkonflikte();
         let mut s = Werte::default();
+        if let Err(e) = self.rechnungssummen() {
+            s.offen.push(e)
+        }
         let mut vals = [0; 7];
         let mut counts = [0; 7];
         for z in &self.positionen {
-            let w = z.projektwerte(&self.stichtag, &self.region);
+            let mut w = z.projektwerte(&self.stichtag, &self.region);
+            if konflikte.contains(&z.code) {
+                w.c = None;
+                w.menge = None;
+                w.preis = None;
+                w.auftragseffekt = None;
+                w.kalkuliert = None;
+                w.offen.push(
+                    "Mögliche Doppelzählung der Decken. Quellen prüfen und Zuordnung lösen.".into(),
+                )
+            }
             for (i, n) in [
                 w.budget,
                 w.b,
@@ -717,6 +802,7 @@ mod tests {
         let mut p = Plan::beispiel();
         let mut f = Fach::neu(&p);
         let teil = |id: &str, typ: &str, len: f64, h: f64, host: Option<&str>| Bauteil {
+            form: None,
             token: id.into(),
             art: typ.into(),
             geschoss: 0,

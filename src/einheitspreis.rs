@@ -354,10 +354,7 @@ impl Position {
     }
     pub fn kostenvergleich(&self, tag: &str, region: &str) -> String {
         let w = self.projektwerte(tag, region);
-        let b = self
-            .bindung()
-            .ok()
-            .filter(|_| !self.posten.iter().any(|x| x.datum.as_str() > tag));
+        let b = self.bindung().ok().filter(|_| !self.nach_stichtag(tag));
         let ist = b.as_ref().map(|b| b.ist);
         format!("Soll B {} · Kalkulation {} · Ist {} · Restkosten {} (davon gebunden {}) · C {} · C zu B {}",euro(w.b),euro(w.kalkuliert),euro(ist),euro(w.c.zip(ist).map(|(c,i)|c-i)),euro(b.map(|b|b.rest)),euro(w.c),euro(w.c.zip(w.b).map(|(c,s)|c-s)))
     }
@@ -829,11 +826,15 @@ impl Fach {
             let w = z.projektwerte(&self.stichtag, &self.region);
             b = b.zip(w.b).map(|(x, y)| x + y);
             c = c.zip(w.c).map(|(x, y)| x + y);
-            let s = z.bindung().ok().filter(|_| {
-                z.posten.iter().all(|p| p.datum <= self.stichtag) && z.waehrung == "EUR"
-            });
+            let s = z
+                .bindung()
+                .ok()
+                .filter(|_| !z.nach_stichtag(&self.stichtag) && z.waehrung == "EUR");
             ist = ist.zip(s.as_ref()).map(|(x, y)| x + y.ist);
             rest = rest.zip(s).map(|(x, y)| x + y.rest);
+        }
+        if !self.deckenkonflikte().is_empty() {
+            c = None
         }
         k.soll_cent = b;
         k.prognose_cent = c;

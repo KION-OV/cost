@@ -1,10 +1,12 @@
 //! Eigenständiger Einstieg. Kein lokaler PLAN-Checkout und kein Server erforderlich.
+mod abrechnung;
 mod ansicht;
 mod anzeige;
 mod app;
 mod astra;
 mod austausch;
 mod auswertung;
+mod bim;
 mod design;
 mod einheitspreis;
 mod entwurf;

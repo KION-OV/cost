@@ -382,6 +382,9 @@ pub fn bericht(p: &Plan, f: &Fach) -> Ergebnis<String> {
     ));
     out.push_str("</tbody></table><p>Pro Position auf Cent gerundet. Zuerst Menge zum bisherigen Preis, danach Preis zur neuen Menge. C deckt mindestens Ist und Restbindung. Offene Werte fehlen in der jeweiligen Teilsumme.</p>");
     out.push_str(&format!("<p>{}</p>", html(&f.kontrolle().text())));
+    for r in f.rechnungssummen().unwrap_or_default() {
+        out.push_str(&format!("<p>{}</p>", html(&r.text())));
+    }
     for msg in &s.offen {
         out.push_str(&format!("<p><strong>{}</strong></p>", html(msg)))
     }
@@ -392,6 +395,9 @@ pub fn bericht(p: &Plan, f: &Fach) -> Ergebnis<String> {
             "<p>{}</p>",
             html(&z.kostenvergleich(&f.stichtag, &f.region))
         ));
+        for zeile in z.journaltext() {
+            out.push_str(&format!("<p>{}</p>", html(&zeile)));
+        }
         for zeile in z.preisbericht() {
             out.push_str(&format!("<p>{}</p>", html(&zeile)));
         }

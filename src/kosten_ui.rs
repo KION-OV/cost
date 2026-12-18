@@ -226,6 +226,7 @@ impl Ansicht {
             self.index = i.saturating_sub(1);
             return Ok(());
         }
+        crate::abrechnung::zeigen(ui, f, i, p);
         self.vergleich.zeigen(ui, f, i);
         crate::einheitspreis::zeigen(ui, f, i);
         let belegt: std::collections::BTreeSet<_> = f
@@ -245,6 +246,14 @@ impl Ansicht {
                         == crate::kalkulation::einheit(&f.positionen[i].einheit)
             })
             .filter_map(|(_, z)| z.objekt.clone())
+            .collect();
+        let andere: Vec<_> = f
+            .positionen
+            .iter()
+            .enumerate()
+            .filter(|(j, _)| *j != i)
+            .filter_map(|(_, z)| z.messung.as_ref()?.platte.as_ref())
+            .cloned()
             .collect();
         let z = &mut f.positionen[i];
         let w = z.projektwerte(&f.stichtag, &f.region);
@@ -277,7 +286,7 @@ impl Ansicht {
                     euro(w.auftragseffekt)
                 ));
             }
-            ui.label("Leer lässt die Kalkulation als Untergrenze bestehen. 0 bedeutet keine weiteren Kosten über Ist und Restbindung hinaus.");
+            ui.label("Leer lässt die Kalkulation bis zur Schlussabrechnung aller Aufträge als Untergrenze bestehen. 0 bedeutet keine weiteren Kosten über Ist und Restbindung hinaus.");
             Grid::new(("rest", i)).show(ui, |ui| {
                 feld(ui, "Weitere Restkosten (€)", &mut z.restkosten);
                 feld(ui, "Begründung", &mut z.restgrund);
@@ -377,18 +386,21 @@ impl Ansicht {
  if ui.button("Menge aus Kostenblatt verwenden").clicked(){z.loesen()}
  if p.eigen(){ui.label("Über Modell anbinden lässt sich ein PLAN-Stand ergänzen.");return}
  if p.bezug.beispiel{return}
+ if (z.objekt.is_some()||!z.waende.is_empty())&&ui.button("Zuordnung lösen und eigenes Aufmaß eingeben").clicked(){
+ let vorher=z.quelle();let alt=z.c.menge.clone();z.loesen();z.manuell=true;z.c.menge=alt;z.mengenbeleg=format!("Eigenes Aufmaß zu {vorher}");}
+ for e in &p.platten.offen{ui.colored_label(WARNUNG,e);}
  ui.add(TextEdit::singleline(&mut self.filter).hint_text("Kennung, Geschoss oder Objektart"));
  let q=self.filter.trim().to_lowercase();
  if matches!(crate::kalkulation::einheit(&z.einheit),"m²"|"m³")&&(!p.platten.teile.is_empty()||!p.platten.offen.is_empty()){
  ui.strong("Platten · Nettofläche oder Schichtvolumen");
- ui.label("Die Treppenöffnung wird am oberen Austritt abgezogen. Auswahl ersetzt die aktuelle Mengenquelle in C.");
- for e in &p.platten.offen{ui.colored_label(WARNUNG,e);}
+ ui.label("Bei Geschossplatten wird die Treppe am oberen Austritt abgezogen. BIM-12 verwendet nur die jeweils zugeordneten Öffnungen.");
  ScrollArea::vertical().id_salt("plattenwahl").max_height(220.).auto_shrink([false,true]).show(ui,|ui|{
  for t in &p.platten.teile{
  let text=format!("{} · {}",p.ebenen[t.geschoss],t.text());
  if !text.to_lowercase().contains(&q){continue}
  ui.label(text);
  let wert=t.mass(&z.einheit);
+ if andere.iter().any(|a|t.kollidiert(a)){ui.colored_label(WARNUNG,"Mögliche Überschneidung mit bereits zugeordneter Platte. Quelle oder manuelles Teilaufmaß prüfen.");continue}
  let doppelt=gebunden.contains(&t.id);
  let titel=if doppelt{"Schon in derselben Einheit zugeordnet".into()}else if let Some(x)=wert{format!("{x:.3} {} für {} einsetzen",z.einheit,z.code)}else{"Menge offen".into()};
  if ui.add_enabled(!doppelt&&wert.is_some(),Button::new(titel)).clicked(){z.objektmenge(p,&t.id,true);}
@@ -402,6 +414,7 @@ impl Ansicht {
  if let Some(m)=&z.messung{ui.label(format!("{} · {} · {} {}",m.id,m.bezug.revision,m.wert.as_deref().unwrap_or("offen"),m.einheit));if ui.add_enabled(m.wert.is_some(),Button::new("Objektmenge einsetzen")).clicked(){z.aktualisieren(p,true);}}
  ScrollArea::vertical().id_salt("einzelobjekte").max_height(122.).auto_shrink([false,true]).show(ui,|ui|{
  for v in p.teile.iter().filter(|v|!gebunden.contains(&v.token)&&passt(v)&&match z.einheit.as_str(){"m²"=>matches!(v.art.as_str(),"Fenster"|"Tür"),"m³"=>v.art=="Wand","m"=>matches!(v.art.as_str(),"Wand"|"Linie"|"Tür"|"Fenster"),_=>true}).collect::<Vec<_>>(){
+ if v.form.as_ref().is_some_and(|g|match z.einheit.as_str(){"m³"=>g.volumen.is_none(),"m"=>g.laenge.is_none(),_=>false}){continue}
  if ui.selectable_label(z.objekt.as_ref()==Some(&v.token),format!("{} · {}",v.label(),p.ebenen[v.geschoss])).clicked(){z.objektmenge(p,&v.token,true);}
  }
  });
@@ -417,7 +430,7 @@ impl Ansicht {
  if !z.waende.is_empty()&&ui.button("PLAN-Menge übernehmen").clicked(){z.aktualisieren(p,true);}
  for v in p.teile.iter().filter(|v|v.art=="Wand"&&passt(v)){
  let mut on=z.waende.contains(&v.token);
- if ui.add_enabled(!belegt.contains(&v.token),Checkbox::new(&mut on,format!("{} · {} · {:.3} × {:.3} m",p.ebenen[v.geschoss],v.token,v.laenge(),v.hoehe))).changed(){
+ if ui.add_enabled(!belegt.contains(&v.token)&&(on||!v.form.as_ref().is_some_and(|g|g.hoehe.is_none())),Checkbox::new(&mut on,format!("{} · {} · {:.3} × {:.3} m",p.ebenen[v.geschoss],v.token,v.laenge(),v.form.as_ref().map_or(v.hoehe,|g|g.hoehe.unwrap_or(0.))))).changed(){
  if on{z.objekt=None;z.messung=None;z.waende.insert(v.token.clone());}else{z.waende.remove(&v.token);}
  if z.waende.is_empty(){z.regel=None;z.c.menge.clear();z.manuell=false;z.konflikt=false}else{z.aktualisieren(p,true);}
  }

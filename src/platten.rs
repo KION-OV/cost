@@ -5,9 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Deserialize)]
 pub struct Eintrag {
-    slot: String,
-    kind: String,
-    token: String,
+    pub slot: String,
+    pub kind: String,
+    pub token: String,
 }
 #[derive(Deserialize, Default)]
 pub struct Hausdaten {
@@ -50,6 +50,8 @@ pub struct Ausschnitt {
 }
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Platte {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grenzen: Option<[f64; 4]>,
     pub id: String,
     pub slot: String,
     pub geschoss: usize,
@@ -116,11 +118,12 @@ impl Platte {
 }
 #[derive(Default)]
 pub struct Bestand {
+    pub z: Vec<Option<f64>>,
     pub teile: Vec<Platte>,
     pub offen: Vec<String>,
 }
 const EPS: f64 = 1e-8;
-fn kanten(p: &[Pt]) -> impl Iterator<Item = (Pt, Pt)> + '_ {
+pub fn kanten(p: &[Pt]) -> impl Iterator<Item = (Pt, Pt)> + '_ {
     p.iter().copied().zip(p.iter().copied().cycle().skip(1))
 }
 fn seite(a: Pt, b: Pt, c: Pt) -> f64 {
@@ -141,7 +144,7 @@ fn trifft(a: Pt, b: Pt, c: Pt, d: Pt) -> bool {
     };
     !getrennt(a, b, c, d) && !getrennt(c, d, a, b)
 }
-fn flaeche(p: &[Pt]) -> Option<f64> {
+pub fn flaeche(p: &[Pt]) -> Option<f64> {
     let n = p.len();
     if !(3..=256).contains(&n) || p.iter().any(|v| v.x.abs() > 100000. || v.y.abs() > 100000.) {
         return None;
@@ -290,6 +293,7 @@ pub fn lesen(
     for i in (0..ground).rev() {
         z[i] = z[i + 1].zip(schritt(i)).map(|(a, b)| a - b)
     }
+    out.z = z.clone();
     for k in 0..=n {
         let dach = k == n;
         let i = k.min(n - 1);
@@ -381,6 +385,7 @@ pub fn lesen(
                 netto = None
             }
             out.teile.push(Platte {
+                grenzen: crate::bim::grenzen(&p.outline),
                 id,
                 slot,
                 geschoss: i,

@@ -20,6 +20,7 @@ pub struct Pt {
 }
 #[derive(Debug)]
 pub struct Bauteil {
+    pub form: Option<crate::bim::Form>,
     pub token: String,
     pub art: String,
     pub geschoss: usize,
@@ -31,7 +32,8 @@ pub struct Bauteil {
 }
 impl Bauteil {
     pub fn laenge(&self) -> f64 {
-        (self.b.x - self.a.x).hypot(self.b.y - self.a.y)
+        let l = (self.b.x - self.a.x).hypot(self.b.y - self.a.y);
+        self.form.as_ref().map_or(l, |f| f.laenge.unwrap_or(0.))
     }
     pub fn label(&self) -> String {
         format!("{} · {}", self.art, self.token)
@@ -56,6 +58,10 @@ struct Header {
 }
 #[derive(Deserialize)]
 struct Book {
+    #[serde(default)]
+    decken: crate::bim::Decken,
+    #[serde(default)]
+    volumes: crate::bim::Volumes,
     meta: Meta,
     #[serde(default)]
     house: Option<Haus>,
@@ -168,6 +174,7 @@ impl Plan {
                     usize::from(z > 4.)
                 };
                 teile.push(Bauteil {
+                    form: None,
                     token: o["id"].as_str().unwrap().into(),
                     art: art.into(),
                     geschoss,
@@ -207,7 +214,7 @@ impl Plan {
         if !(1..=512).contains(&n) || h.book.meta.uid.trim().is_empty() {
             return Err("Projekt- oder Geschosskennung fehlt.".into());
         }
-        let platten = if let Some(b) = &h.book.house {
+        let mut platten = if let Some(b) = &h.book.house {
             crate::platten::lesen(
                 &b.daten,
                 &h.other,
@@ -219,6 +226,12 @@ impl Plan {
         } else {
             Default::default()
         };
+        if h.book.house.is_none() && n == 1 {
+            platten.z = vec![Some(0.)]
+        }
+        h.book
+            .decken
+            .lesen(&h.book.meta.uid, &h.other, &mut platten)?;
         let (aktiv, datum) = h
             .book
             .house
@@ -279,7 +292,24 @@ impl Plan {
                     return Err(format!("Widersprüchliche Wand für {token}."));
                 }
             }
+            let form = if kind == "wall" {
+                h.book.volumes.forms.get(&e.id).map(|v| {
+                    crate::bim::Form::lesen(
+                        v,
+                        token,
+                        (e.a.x - e.b.x).hypot(e.a.y - e.b.y),
+                        e.height,
+                        e.thick,
+                    )
+                })
+            } else {
+                None
+            };
+            if let Some(g) = &form {
+                platten.offen.push(format!("{} · {}", token, g.hinweis));
+            }
             teile.push(Bauteil {
+                form,
                 token: token.clone(),
                 art: typ.into(),
                 geschoss: row.floor as usize,
@@ -292,6 +322,17 @@ impl Plan {
         }
         if !ids.is_empty() {
             return Err("Der Plan enthält unaufgelöste Referenzen.".into());
+        }
+        for id in h.book.volumes.forms.keys() {
+            if !bild
+                .rows
+                .values()
+                .any(|r| r.local == *id && r.class == "WALL")
+            {
+                platten
+                    .offen
+                    .push(format!("BIM-10 · Wand {id} fehlt. Zuordnung prüfen."));
+            }
         }
         let meta = h.book.meta;
         Ok(Self {
@@ -356,7 +397,7 @@ impl Plan {
         self.platten.teile.iter().find(|t| t.id == id)
     }
     pub fn hat_objekt(&self, id: &str) -> bool {
-        self.index(id).is_some() || self.platte(id).is_some()
+        self.index(id).is_some() || self.platte(id).is_some_and(|t| !t.mehrschichtig())
     }
     pub fn index(&self, token: &str) -> Option<usize> {
         self.teile.iter().position(|v| v.token == token)
