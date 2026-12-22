@@ -4,14 +4,14 @@ Der eigenständige Einstieg liegt im Wurzelverzeichnis. Änderungen am Vorgänge
 
 ## Herkunft
 
-Aus [KIONOV.plan, Stand bf3fb6e](https://github.com/KION-OV/plan/tree/bf3fb6e9d36e84566173108fdfd9dc15e7b3aee5/Plan-Rust) wurden die nativen Marken- und Navigationselemente, die Grundlage der SQLite-Leseschicht, eingebettete Schriften und Symbole sowie der optionale Zig-Adapter übernommen und angepasst. Die Arbeitsfläche, die Fachlogik, der Entwurfsspeicher und die anwendungsspezifischen Tests liegen in diesem Repository. Maßgeblich für neue Oberflächen ist [KIONOV Apps 1.1](../KIONOV-Design/Standard.md).
+Aus [KIONOV.plan](https://github.com/KION-OV/KIONOV.plan/tree/main/Plan-Rust) (ursprünglicher Stand `bf3fb6e`) wurden die nativen Marken- und Navigationselemente, die Grundlage der SQLite-Leseschicht, eingebettete Schriften und Symbole sowie der optionale Zig-Adapter übernommen und angepasst. Die Arbeitsfläche, die Fachlogik, der Entwurfsspeicher und die anwendungsspezifischen Tests liegen in diesem Repository. Maßgeblich für neue Oberflächen ist [KIONOV Apps 1.1](../KIONOV-Design/Standard.md).
 
 ## Code lesen
 
 | Datei | Aufgabe |
 |---|---|
 | [main.rs](../src/main.rs) | Programmstart, Kommandozeile, lokale Sichtprobe |
-| [app.rs](../src/app.rs) | Arbeitsbereich, Suche, Astra, Tastatur, Verlauf und Wechsel des Modells |
+| [app.rs](../src/app.rs) | Arbeitsbereich, Suche, KI-Agent, Tastatur, Verlauf und Wechsel des Modells |
 | [design.rs](../src/design.rs) und [anzeige.rs](../src/anzeige.rs) | Schriften, Menü, Symbole, Farben, Kennzahlen und Zeichenflächen |
 | [profil.rs](../src/profil.rs) | Identität und Einstiegstexte von KIONOV.cost |
 | [fach.rs](../src/fach.rs) | Positionsbaum, Mengenregel und Centrechnung |
@@ -54,3 +54,9 @@ Das Programm verwendet keine Telemetrie und benötigt für die lokalen Beispiele
 [richtpreise.rs](../src/richtpreise.rs) liest die [amtliche CSV](https://assets-eu-01.kc-usercontent.com/e9919b4d-1ae9-0168-4763-5ecd5c8178f0/29bd4ce2-95bf-47cf-a63b-5796c91fd7fc/Richtpreisverzeichnis-Positionen-2026.csv) mit 19 Feldern, UTF-8 und vertikalen Trennstrichen. Der Katalog stammt aus der Ausgabe 2026 gemäß Beschluss 511/2026. Die kurzen Kapitelbezeichnungen orientieren sich an der [zweisprachigen Tabelle](https://assets-eu-01.kc-usercontent.com/e9919b4d-1ae9-0168-4763-5ecd5c8178f0/9fcabc40-aab6-4279-b4f4-546756162637/Prezzario-Voci-Richtpreisverzeichnis-Positionen-2026.xlsx). Die Originaldatei wird nicht im Repository verteilt. Unter Windows liegt sie in `%LOCALAPPDATA%\KIONOV\cost\Richtpreisverzeichnis-Positionen-2026.csv`, unter Linux im entsprechenden XDG-Konfigurationsordner.
 
 Der Leser prüft SHA-256, Codes, Spalten, Kapitel und Anzahl der Preise. Eine geänderte Ausgabe benötigt eine neue Prüfung von Inhalt, Gültigkeit und Prüfsumme. Die Übernahme speichert Code, Zeile, Quelle und Prüfwert im Preisbeleg. Projekte lassen sich auch ohne installierten Katalog weiterverwenden. Der optionale Test `cargo test --locked richtpreise::tests::originaldatei -- --ignored` setzt den Katalog lokal voraus.
+
+## Gemeinsame 3D-Ansicht
+
+Die Kamera, Rasterung und Objektauswahl stammen aus [KIONOV.ansicht3d](https://github.com/KION-OV/ansicht3d). Der [Versionsnachweis](../module/ansicht3d.json) gehört zur mitgelieferten [Bibliothek](../module/ansicht3d/). Damit funktioniert der Build ohne benachbarten Checkout. Änderungen am allgemeinen 3D-Kern bitte zentral einreichen. Eine neue geprüfte Version wird mit der Anleitung im Engine-Repository übernommen.
+
+Die fachliche Quelle für Aufträge und Rückgaben ist [KIONOV.plan](https://github.com/KION-OV/KIONOV.plan/blob/main/Plan-Rust/Test/BAU-01/Fachmodule.md). Teste Änderungen mit synthetischen Modellen und prüfe dabei Revision, Objektbezug und Auswahl.
