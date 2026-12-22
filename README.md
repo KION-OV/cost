@@ -84,8 +84,6 @@ Alte Einpositionsentwürfe sind mit dem neuen Fachinhalt nicht kompatibel. Die b
 
 Die [Entwicklungsanleitung](docs/Entwicklung.md) beschreibt die Codebereiche, den optionalen Windows-Build und die Testdaten. [Design.html](docs/Design.html) nach dem Klonen direkt im Browser öffnen. Die Galerie enthält den laufenden Arbeitsplatz und 2 Entwurfsansichten. Die Anzeige auf GitHub funktioniert über [Design.md](docs/Design.md).
 
-Der [Quellcode von KIONOV.cost](https://github.com/KION-OV/cost) ist öffentlich. Die [gemeinsame 3D-Engine](https://github.com/KION-OV/ansicht3d) steht unter [AGPL-3.0-only](module/ansicht3d/LICENSE). Die mitgelieferten Schriften und Symbole behalten ihre jeweiligen [Lizenzhinweise](assets/).
-
 ## Eigene Preisbibliothek
 
 Wähle die Projektregion oder gib ein eigenes Preisgebiet ein. Verwende dieselbe Schreibweise für die Preise. **Eigene Preisbibliothek** speichert Nettopreise in EUR projektübergreifend im persönlichen COST-Ordner in `preise.sqlite`. Verwende nur Preislisten, die du für diesen Zweck nutzen darfst. Für Österreich und Deutschland kannst du eigene Daten, Angebote und geeignete lizenzierte Listen im Austauschformat verwenden. COST rechnet Südtiroler Preise nicht in andere Regionen um.
@@ -152,3 +150,9 @@ Der interne HTML-Bericht zeigt die Rechnung und die Belege. Der interne JSON-Exp
 6. Dokumentiere Zahlungen, Rückzahlungen und Einbehaltsabbau separat. Offen ist das abgerechnete Ist des Auftrags abzüglich Einbehalt und dokumentierter Zahlungen unter Berücksichtigung der Rückzahlungen. Ein negativer Saldo weist auf eine Überzahlung hin.
 
 **Prüfverlauf mit Rechenansätzen** zeigt den Stand je Beleg. Der interne HTML-Bericht und die JSON-Ausgabe enthalten die Rechnungsübersicht. Das LV-CSV ergänzt Einbehalte, Zahlungen und offene Zahlbeträge in Cent. Das Journal ist eine interne Nettokontrolle in EUR mit bis zu 4.096 Vorgängen pro Auftrag und Position. Es erstellt keine steuerliche Rechnung, führt keine Buchung durch und löst keine Zahlung aus.
+
+## Lizenz
+
+Für den [Quellcode von KIONOV.cost](https://github.com/KION-OV/cost) gilt die [GNU Affero General Public License](LICENSE) ausschließlich in Version 3 (`AGPL-3.0-only`). Die [gemeinsame 3D-Engine](https://github.com/KION-OV/ansicht3d) verwendet [dieselbe Lizenz](module/ansicht3d/LICENSE).
+
+Für die mitgelieferten Schriften [Inter](assets/Inter-Lizenz.txt) und [Montserrat](assets/Montserrat-Lizenz.txt) sowie die [Lucide-Symbole](assets/Lucide-Lizenz.txt) gelten die jeweils verlinkten Lizenzen. Weitere Abhängigkeiten behalten ihre eigenen Lizenzen.
