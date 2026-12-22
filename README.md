@@ -1,5 +1,7 @@
 # KIONOV.cost
 
+[PLAN-Modell in 3D öffnen, schneiden und messen](docs/Ansicht3D.md)
+
 **Baukostenplanung** · Entwicklungsstand 0.1.0
 
 Kostenblätter importieren, Fassadenmengen aus PLAN prüfen und Budget, Prognose B und Vorschau C je Position vergleichen.
